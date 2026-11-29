@@ -402,7 +402,7 @@ require_rootfs() {
 inject_overlay() {
     require_rootfs
     step "注入 overlay"
-    rsync -aHAX --numeric-ids "$OVERLAY_DIR/" "$MNT/"
+    rsync -aHAX --numeric-ids --exclude=__pycache__/ --exclude='*.pyc' "$OVERLAY_DIR/" "$MNT/"
     # A Windows working tree can still contain CRLF despite the checkout attributes.
     # Normalize the image copies only; do not rewrite the developer's source checkout.
     local script
@@ -1251,6 +1251,7 @@ EOF
 # ---------------------------------------------------------------- 主流程
 main() {
     python3 "$SCRIPT_DIR/tools/robotd_component.py" verify --source "$COMPONENT_ROOT/robotd" --lock "$COMPONENT_ROOT/components.lock.yaml"
+    python3 "$SCRIPT_DIR/tools/policy_component.py" verify --source "$COMPONENT_ROOT/policies" --robotd "$COMPONENT_ROOT/robotd" --lock "$COMPONENT_ROOT/components.lock.yaml"
     check_platform
     [ "$DRY_RUN" -eq 1 ] || check_root
     check_tools
@@ -1331,6 +1332,7 @@ main() {
     inject_overlay
     install_software
     python3 "$SCRIPT_DIR/tools/robotd_component.py" install --source "$COMPONENT_ROOT/robotd" --root "$MNT" --lock "$COMPONENT_ROOT/components.lock.yaml"
+    python3 "$SCRIPT_DIR/tools/policy_component.py" install --source "$COMPONENT_ROOT/policies" --robotd "$COMPONENT_ROOT/robotd" --root "$MNT" --lock "$COMPONENT_ROOT/components.lock.yaml"
     "$MNT/usr/local/libexec/zelux-build-pwm-overlays" "$MNT${BOOT_MNT_REL:-/boot}" "$MNT" "$SCRIPT_DIR/device-tree/overlays"
 
     step "7/10 用户 / 目录 / cloud-init / 串口 / 设备树 / 桌面"

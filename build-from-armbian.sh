@@ -60,6 +60,7 @@ pick_loop() {
 # ---------------------------------------------------------------------- 0
 step "0/10 前置检查"
 python3 "$SCRIPT_DIR/tools/robotd_component.py" verify --source "$SRC/robotd" --lock "$SRC/components.lock.yaml"
+python3 "$SCRIPT_DIR/tools/policy_component.py" verify --source "$SRC/policies" --robotd "$SRC/robotd" --lock "$SRC/components.lock.yaml"
 [ "$(id -u)" -eq 0 ] || die "要 root"
 [ -f "$BASE" ] || die "找不到基底镜像 $BASE"
 [ -d "$SRC/overlay" ] || die "找不到 $SRC/overlay"
@@ -120,7 +121,7 @@ log "已挂载，可用空间：$(df -h "$MNT" | awk 'NR==2{print $4}')"
 
 # ---------------------------------------------------------------------- 3
 step "3/10 注入 overlay（ZELUX 的脚本 / 单元 / 配置）"
-cp -a "$SRC/overlay/." "$MNT/"
+tar -C "$SRC/overlay" --exclude=__pycache__ --exclude='*.pyc' -cf - . | tar -C "$MNT" -xf -
 # Keep boot executables runnable when the source checkout was assembled on Windows.
 for script in "$SRC/overlay/usr/local/bin/"* "$SRC/overlay/usr/local/sbin/"*; do
     [ ! -f "$script" ] || sed -i 's/\r$//' "$MNT/${script#"$SRC/overlay/"}"
@@ -135,6 +136,7 @@ REL="$MNT/opt/zelux/releases/$VERSION"
 mkdir -p "$REL" "$MNT/opt/zelux/releases"
 cp -a "$SRC/software/." "$REL/software/"
 python3 "$SCRIPT_DIR/tools/robotd_component.py" install --source "$SRC/robotd" --root "$MNT" --lock "$SRC/components.lock.yaml"
+python3 "$SCRIPT_DIR/tools/policy_component.py" install --source "$SRC/policies" --robotd "$SRC/robotd" --root "$MNT" --lock "$SRC/components.lock.yaml"
 "$MNT/usr/local/libexec/zelux-build-pwm-overlays" "$MNT/boot" "$MNT" "$SCRIPT_DIR/device-tree/overlays"
 rm -rf "$REL/software/var"
 ln -sfn "releases/$VERSION" "$MNT/opt/zelux/current"

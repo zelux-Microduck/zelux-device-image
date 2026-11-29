@@ -28,6 +28,8 @@ esac
 
 rm -rf --one-file-system -- "$OUTPUT"
 mkdir -p "$OUTPUT/software"
+# Pin optional components only in this assembly; never change repository defaults.
+cp "$REPO_ROOT/components.lock.yaml" "$OUTPUT/components.lock.yaml"
 cp -a "$AGENT/software/." "$OUTPUT/software/"
 cp -a "$DRIVERS/src/zelux_drivers" "$OUTPUT/software/zelux_drivers"
 mkdir -p "$OUTPUT/software/web"
@@ -47,6 +49,14 @@ if [ -z "${ROBOTD_RELEASE_DIR:-}" ] || [ -z "${ROBOTD_MANIFEST_SHA256:-}" ]; the
     exit 1
 fi
 python3 "$REPO_ROOT/tools/robotd_component.py" assemble --source "$ROBOTD_RELEASE_DIR" \
-    --manifest-sha256 "$ROBOTD_MANIFEST_SHA256" --output "$OUTPUT/robotd" --lock "$REPO_ROOT/components.lock.yaml"
-cp "$REPO_ROOT/components.lock.yaml" "$OUTPUT/components.lock.yaml"
+    --manifest-sha256 "$ROBOTD_MANIFEST_SHA256" --output "$OUTPUT/robotd" --lock "$OUTPUT/components.lock.yaml"
+if [ -n "${POLICIES_BUNDLE:-}" ] || [ -n "${POLICIES_SHA256:-}" ]; then
+    [ -n "${POLICIES_BUNDLE:-}" ] && [ -n "${POLICIES_SHA256:-}" ] || {
+        echo 'POLICIES_BUNDLE 与 POLICIES_SHA256 必须同时提供' >&2; exit 1;
+    }
+    python3 "$REPO_ROOT/tools/policy_component.py" assemble --source "$POLICIES_BUNDLE" \
+        --sha256 "$POLICIES_SHA256" --output "$OUTPUT/policies" --lock "$OUTPUT/components.lock.yaml"
+fi
+python3 "$REPO_ROOT/tools/policy_component.py" verify --source "$OUTPUT/policies" \
+    --robotd "$OUTPUT/robotd" --lock "$OUTPUT/components.lock.yaml"
 printf 'Components assembled: %s\n' "$OUTPUT"

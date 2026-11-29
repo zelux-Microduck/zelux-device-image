@@ -171,6 +171,7 @@ resolve_src() {
 # ---------------------------------------------------------------- 打包（开发机用）
 do_pack() {
     "${ZELUX_PYTHON:-python3}" "$SCRIPT_DIR/tools/robotd_component.py" verify --source "$COMPONENT_ROOT/robotd" --lock "$COMPONENT_ROOT/components.lock.yaml"
+    "${ZELUX_PYTHON:-python3}" "$SCRIPT_DIR/tools/policy_component.py" verify --source "$COMPONENT_ROOT/policies" --robotd "$COMPONENT_ROOT/robotd" --lock "$COMPONENT_ROOT/components.lock.yaml"
     [ -d "$SCRIPT_DIR/overlay" ] || die "--pack 要在镜像仓库里跑（找不到 overlay）"
     [ -d "$COMPONENT_ROOT/software/zeluxd" ] || die "缺少 components；先运行 tools/assemble-components.sh"
     VERSION="$(tr -d '[:space:]' < "$SCRIPT_DIR/VERSION")"
@@ -178,13 +179,18 @@ do_pack() {
     stage="$(mktemp -d "${TMPDIR:-/tmp}/zelux-pack.XXXXXX")"
     name="zelux-duck-${VERSION}"
     mkdir -p "$stage/$name"
-    cp -a "$SCRIPT_DIR/overlay" "$stage/$name/overlay"
+    mkdir -p "$stage/$name/overlay"
+    tar -C "$SCRIPT_DIR/overlay" --exclude=__pycache__ --exclude='*.pyc' -cf - . | tar -C "$stage/$name/overlay" -xf -
     # Offline installs run install.sh from this archive, so include the
     # allowlisted PWM overlay compiler and its trusted DTS inputs as well.
     mkdir -p "$stage/$name/tools" "$stage/$name/device-tree"
     cp "$SCRIPT_DIR/tools/robotd_component.py" "$stage/$name/tools/"
+    cp "$SCRIPT_DIR/tools/policy_component.py" "$stage/$name/tools/"
     cp "$COMPONENT_ROOT/components.lock.yaml" "$stage/$name/components.lock.yaml"
     cp -a "$COMPONENT_ROOT/robotd" "$stage/$name/robotd"
+    if [ -d "$COMPONENT_ROOT/policies" ]; then
+        cp -a "$COMPONENT_ROOT/policies" "$stage/$name/policies"
+    fi
     install -m 0755 "$SCRIPT_DIR/tools/build-pwm-overlays.sh" "$stage/$name/tools/build-pwm-overlays.sh"
     cp -a "$SCRIPT_DIR/device-tree/overlays" "$stage/$name/device-tree/overlays"
     # Normalize Linux boot executables in the artifact, leaving the source checkout untouched.
@@ -329,6 +335,7 @@ install_files() {
         rel="${rel#./}"
         case "$rel" in
             opt/zelux/README.md) continue ;;    # 占位说明，不用备份
+            */__pycache__/*|*.pyc) continue ;;
         esac
         printf '%s\n' "/$rel"
     done > "$BACKUP/planned.txt"
@@ -353,6 +360,7 @@ install_files() {
     rsync -aHAX --numeric-ids \
         --exclude 'opt/zelux/README.md' \
         --exclude 'etc/zelux/zelux.toml' \
+        --exclude '__pycache__/' --exclude '*.pyc' \
         "$SRC_OVERLAY/" "/"
     # A package may have been assembled from a Windows checkout. Normalize installed copies so
     # a subsequent service start cannot fail because of a CRLF shebang.
@@ -614,6 +622,8 @@ main() {
         robot_lock="$SRC_ROOT/components.lock.yaml"
     fi
     python3 "$SCRIPT_DIR/tools/robotd_component.py" verify --source "$robot_source" --lock "$robot_lock"
+    local policy_source="$(dirname -- "$robot_source")/policies"
+    python3 "$SCRIPT_DIR/tools/policy_component.py" verify --source "$policy_source" --robotd "$robot_source" --lock "$robot_lock"
     if systemctl is-active --quiet robotd.service; then
         die "robotd 正在运行；请先通过现有流程安全停机并停止 robotd.service，再安装（不会自动停机或发运动指令）"
     fi
@@ -624,6 +634,7 @@ main() {
     backup_file /etc/robot/robotd.toml
     backup_file /usr/lib/sysusers.d/zelux-robot.conf
     python3 "$SCRIPT_DIR/tools/robotd_component.py" install --source "$robot_source" --root / --lock "$robot_lock"
+    python3 "$SCRIPT_DIR/tools/policy_component.py" install --source "$policy_source" --robotd "$robot_source" --root / --lock "$robot_lock"
     install_files
     apply_perms
     ensure_user

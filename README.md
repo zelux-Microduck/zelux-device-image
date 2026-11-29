@@ -32,7 +32,9 @@ python tools/robotd_component.py assemble --source /artifacts/robotd --manifest-
 
 详见 [Robotd 集成指南](docs/robotd-integration.md)。
 
-当前已锁定真实 ARM64 交付 `0.15.0+build.20261121.5b9bde6`，包含 robotd、robotctl 和 ONNX Runtime 1.28.0。默认打包/安装拒绝缺失或未锁定的 robotd，不再静默生成不完整交付。装配完成后更新 components 中的 lock 副本。构建产物、哈希和验证边界见 [2026-11-21 构建记录](docs/robotd-build-20261121.md)。
+HD1910 walk v2 r1 交付可直接生成上述组件格式；可选独立模型包的版本锁定、能力检查及仅候选安装见 [模型候选集成](docs/model-candidates.md)。模型加入镜像不等于选择或启用策略。
+
+当前锁定以 components.lock.yaml 为准：HD1910 v2 r1 ARM64 候选（API42、ONNX Runtime 1.23.2），尚非已验收的正式发布。默认打包/安装拒绝缺失或未锁定的 robotd，不生成不完整交付；更新源码后须重新装配二进制组件及 lock 副本。此前 [2026-11-23 合入交付](docs/servo-merge-delivery-20261123.md) 与 [2026-11-21 构建记录](docs/robotd-build-20261121.md) 是历史记录，不代替当前锁定。
 
 ## 镜像构建
 

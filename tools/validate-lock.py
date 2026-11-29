@@ -20,4 +20,11 @@ if '--release' in sys.argv:
     sha = re.search(r'^robotd_manifest_sha256:\s*(\S+)', text, re.MULTILINE).group(1)
     if not re.fullmatch(r'\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?', robot) or not re.fullmatch(r'[0-9a-f]{64}', sha):
         raise SystemExit('robotd 尚未锁定真实版本及可信清单哈希，拒绝发布')
+    policy = re.search(r'^policies:\s*(\S+)', text, re.MULTILINE)
+    policy_sha = re.search(r'^policies_manifest_sha256:\s*(\S+)', text, re.MULTILINE)
+    if policy and policy.group(1) != 'none':
+        if not re.fullmatch(r'\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?', policy.group(1)) or not policy_sha or not re.fullmatch(r'[0-9a-f]{64}', policy_sha.group(1)):
+            raise SystemExit('policies 候选组件缺少版本或可信清单哈希')
+    elif policy_sha:
+        raise SystemExit('policies=none 时不能残留清单哈希')
 print(f"components lock {version} OK")
