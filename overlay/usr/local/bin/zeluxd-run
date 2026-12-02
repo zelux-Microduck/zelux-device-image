@@ -65,6 +65,24 @@ def build_env(cfg: dict) -> dict:
     fan = cfg.get("fan") or {}
 
     env["ZELUX_MODE"] = "radxa"
+    # Legacy installations keep their old mode until the installer selects a board.
+    # A selected board is validated before starting any hardware adapter.
+    sys.path.insert(0, "/usr/local/lib/zelux")
+    try:
+        from board_profile import selected, runtime_env, assert_serial_console_free
+        board = selected()
+    except ImportError:
+        if Path("/etc/zelux/board.json").exists():
+            raise ValueError("board profile runtime is missing; reinstall the runtime")
+        board = None
+    if board is not None:
+        assert_serial_console_free(board["settings"]["servo_port"])
+        env.update(runtime_env(board))
+        if servo.get("port", board["settings"]["servo_port"]) != board["settings"]["servo_port"]:
+            raise ValueError("board selection and Agent serial port disagree; reconcile configuration")
+        local_bus = tof.get("bus", i2c.get("bus"))
+        if local_bus is not None and str(local_bus) != env["ZELUX_I2C_BUS"]:
+            raise ValueError("board selection and Agent I2C bus disagree; reconcile configuration")
     env.setdefault("PYTHONUNBUFFERED", "1")
     env.setdefault("PYTHONDONTWRITEBYTECODE", "1")
     env.pop("PYTHONHOME", None)
@@ -86,10 +104,10 @@ def build_env(cfg: dict) -> dict:
     put("ZELUX_PORT", sysc.get("port", 8000))
     put("ZELUX_STATE", sysc.get("state_dir", "/var/lib/zelux"))
     put("ZELUX_PASSWORD", sysc.get("password", "zelux"))
-    put("ZELUX_SERVO_PORT", servo.get("port", "/dev/ttyS2"))
+    put("ZELUX_SERVO_PORT", servo.get("port", env.get("ZELUX_SERVO_PORT", "/dev/ttyS2")))
     put("ZELUX_SERVO_BAUD", servo.get("baud", 1000000))
     # 一个总线号：config.py 只有一个 i2c_bus，ToF/IMU 都挂在同一路
-    put("ZELUX_I2C_BUS", tof.get("bus", i2c.get("bus", 3)))
+    put("ZELUX_I2C_BUS", tof.get("bus", i2c.get("bus", int(env.get("ZELUX_I2C_BUS", "3")))))
     put("ZELUX_FAN_SOCK", fan.get("socket", "/run/zelux/fan.sock"))
     # tof.addr 是"丝印地址"（8 位写地址 0x52），config.py 用 int(x, 16)
     if "addr" in tof:
@@ -97,10 +115,26 @@ def build_env(cfg: dict) -> dict:
     return env
 
 
+def dependency_env() -> dict:
+    env = dict(os.environ)
+    env.pop("PYTHONHOME", None)
+    pylib = OPT_ROOT / "pylibs"
+    if pylib.is_dir():
+        env["PYTHONPATH"] = str(pylib) + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    return env
+
+
 def pick_python() -> str:
-    if VENV_PYTHON.exists() and os.access(VENV_PYTHON, os.X_OK):
-        return str(VENV_PYTHON)
-    return "/usr/bin/python3"
+    errors = []
+    for py in (str(VENV_PYTHON), "/usr/bin/python3"):
+        try:
+            missing = deps_missing(py)
+            if not missing:
+                return py
+            errors.append(py + ": missing " + ", ".join(missing))
+        except RuntimeError as exc:
+            errors.append(str(exc))
+    raise RuntimeError("no usable Python runtime; " + "; ".join(errors))
 
 
 def software_dir() -> Path:
@@ -117,17 +151,33 @@ def deps_missing(py: str) -> list[str]:
     install.sh 用系统 python3 调 --check，依赖却装在 venv 里；
     在错误的解释器里 import 只会得出"没装"，然后让人去装第二遍。
     """
-    code = ("import importlib.util as u,sys;"
-            "print(' '.join(m for m in ('fastapi','uvicorn') if u.find_spec(m) is None))")
+    code = '''import importlib
+from importlib.metadata import version
+import fastapi, uvicorn
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+for name, minimum in (("fastapi", (0, 110)), ("uvicorn", (0, 27)), ("cryptography", (42, 0))):
+    installed = version(name)
+    actual = tuple(int(part) for part in installed.split(".")[:2])
+    if actual < minimum:
+        raise RuntimeError(name + " version too old: " + installed)
+for backend in ("websockets", "wsproto"):
+    try:
+        importlib.import_module(backend)
+        break
+    except ImportError:
+        pass
+else:
+    raise RuntimeError("no working Uvicorn WebSocket backend (websockets/wsproto)")
+'''
     import subprocess
     try:
         out = subprocess.run([py, "-c", code], capture_output=True, timeout=30,
-                             text=True, check=False)
-    except (OSError, subprocess.SubprocessError):
-        return []
+                             text=True, check=False, env=dependency_env())
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError(f"{py}: dependency probe failed: {exc}") from exc
     if out.returncode != 0:
-        return []
-    return out.stdout.split()
+        raise RuntimeError(f"{py}: dependency imports failed (exit {out.returncode}): {out.stderr[-1000:]}")
+    return []
 
 
 def check(cfg: dict) -> int:
@@ -155,22 +205,41 @@ def check(cfg: dict) -> int:
 
 
 def main(argv: list[str]) -> int:
+    if "--python" in argv:
+        try:
+            print(pick_python())
+            return 0
+        except RuntimeError as exc:
+            sys.stderr.write(f"zeluxd-run: {exc}\n")
+            return EX_CONFIG
     cfg = load_toml(CONFIG_PATH)
+    try:
+        env = build_env(cfg)
+    except (ValueError, OSError, KeyError, TypeError) as exc:
+        sys.stderr.write(f"zeluxd-run: 板卡配置不可用：{exc}\n")
+        return EX_CONFIG
     if "--print-env" in argv:
-        for k, v in sorted(build_env(cfg).items()):
+        for k, v in sorted(env.items()):
             if k.startswith("ZELUX_"):
                 print(f"{k}={v}")
         return 0
     if "--check" in argv:
-        return check(cfg)
+        try:
+            return check(cfg)
+        except RuntimeError as exc:
+            sys.stderr.write(f"zeluxd-run: {exc}\n")
+            return EX_CONFIG
 
-    env = build_env(cfg)
     sw = software_dir()
     if not (sw / "zeluxd" / "app.py").is_file():
         sys.stderr.write(f"zeluxd-run: 找不到软件（{sw}/zeluxd/app.py）\n{HINT}")
         return EX_CONFIG
-    py = pick_python()
-    missing = deps_missing(py)
+    try:
+        py = pick_python()
+        missing = deps_missing(py)
+    except RuntimeError as exc:
+        sys.stderr.write(f"zeluxd-run: {exc}\n{HINT}")
+        return EX_CONFIG
     if missing:
         sys.stderr.write(f"zeluxd-run: {py} 里缺 Python 包：{' '.join(missing)}\n{HINT}")
         return EX_CONFIG

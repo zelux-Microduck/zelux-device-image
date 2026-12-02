@@ -1,0 +1,16 @@
+{
+  "schema": "zelux.board-profile/v1",
+  "id": "radxa-zero3w",
+  "name": "Radxa ZERO 3W",
+  "status": "supported",
+  "architecture": "aarch64",
+  "compatible": ["radxa,zero3", "radxa,zero3-aic8800ds2", "radxa,zero-3w"],
+  "models": ["Radxa ZERO 3", "Radxa ZERO 3W", "Radxa ZERO3W"],
+  "defaults": {"servo_port": "/dev/ttyS2", "i2c_bus": 3},
+  "pwm_setup": "radxa-zero3-armbian-rk35xx-pwm.v1",
+  "legacy_wifi_recovery": true,
+  "headers": {"main-40pin": {
+    "21": {"header_pin": 21, "pwm_pin_id": "radxa-zero3w-pin21-pwm12-m1", "function": "PWM12_M1"},
+    "24": {"header_pin": 24, "gpio_line": "GPIO4_C6", "gpio_chip_label": "gpio4", "gpio_bank": 4, "gpio_offset": 22}
+  }}
+}

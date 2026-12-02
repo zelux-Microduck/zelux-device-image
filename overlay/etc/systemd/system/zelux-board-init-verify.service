@@ -1,0 +1,17 @@
+# Managed by ZELUX board-init v1
+[Unit]
+Description=Verify ZELUX UART0 preparation after boot (no motor commands)
+After=local-fs.target
+Before=robotd.service zeluxd.service
+ConditionPathExists=/var/lib/zelux/board-init/state.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/zelux-board-init --verify --record
+User=root
+Group=root
+UMask=0077
+TimeoutStartSec=90
+
+[Install]
+WantedBy=multi-user.target

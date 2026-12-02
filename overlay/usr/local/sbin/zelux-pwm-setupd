@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Restricted Armbian PWM overlay setup helper for the Radxa Zero 3 profile."""
+"""Restricted Armbian PWM overlay setup for board-scoped Radxa/Orange Pi profiles."""
 from __future__ import annotations
 
 import argparse
@@ -13,6 +13,8 @@ import re
 import secrets
 import signal
 import stat
+import struct
+import zlib
 import tempfile
 import time
 from datetime import datetime, timezone
@@ -23,6 +25,10 @@ PROFILE = "radxa-zero3-armbian-rk35xx-pwm.v1"
 PIN_OVERLAYS = {
     "radxa-zero3w-pin21-pwm12-m1": (21, "PWM12_M1", "pwm12", "pwm12m1_pins", "rk3568-pwm12-m1"),
     "radxa-zero3w-pin24-pwm13-m1": (24, "PWM13_M1", "pwm13", "pwm13m1_pins", "rk3568-pwm13-m1"),
+}
+ORANGE_PROFILE = "orangepi-zero3w-armbian-sun60iw2-pwm.v1"
+ORANGE_PINS = {
+    "orangepi-zero3w-pin21-pwm0-pe3": (21, "PWM0_PE3", "pwm0_0", "pwm0_0_pins_active", "sun60i-a733-pwm0-pe3"),
 }
 TOKEN_TTL_S = 120
 MAX_LINE = 4096
@@ -56,7 +62,8 @@ class SetupManager:
                  tree_root=Path("/proc/device-tree"),
                  pwm_root=Path("/sys/class/pwm"), kernel_release=None,
                  boot_id_file=Path("/proc/sys/kernel/random/boot_id"),
-                 armbian_release=Path("/etc/armbian-release")):
+                 armbian_release=Path("/etc/armbian-release"),
+                 board_file=Path("/etc/zelux/board.json"), gpio_root=Path("/sys/class/gpio")):
         self.boot_env = Path(boot_env)
         self.overlay_dir = Path(overlay_dir)
         self.manifest = Path(manifest)
@@ -68,6 +75,8 @@ class SetupManager:
         self.boot_id_file = Path(boot_id_file)
         self.kernel_release = kernel_release or os.uname().release
         self.armbian_release = Path(armbian_release)
+        self.board_file = Path(board_file)
+        self.gpio_root = Path(gpio_root)
         self._previews: dict[str, tuple[str, float, str, str]] = {}
 
     def _boot_id(self) -> str:
@@ -133,12 +142,37 @@ class SetupManager:
         except OSError:
             return ""
 
+    @property
+    def orange(self):
+        return "xunlong,orangepi-zero3w" in self._compatible()
+
+    @property
+    def pin_overlays(self):
+        return ORANGE_PINS if self.orange else PIN_OVERLAYS
+
+    @property
+    def profile(self):
+        return ORANGE_PROFILE if self.orange else PROFILE
+
     def _profile_error(self) -> str:
+        # Selected board gates this implementation; it must never configure another SoC.
+        selected_file = self.board_file
+        if selected_file.exists():
+            try:
+                board = json.loads(selected_file.read_text("utf-8"))
+                if (not isinstance(board, dict) or board.get("schema") != "zelux.board-profile/v1"
+                        or board.get("id") != ("orangepi-zero3w" if self.orange else "radxa-zero3w")
+                        or board.get("pwm_setup") != self.profile):
+                    return "所选板卡没有已验证的 PWM 设置实现；不会套用瑞莎引脚或修改启动配置"
+            except (OSError, ValueError, TypeError):
+                return "板卡配置损坏；拒绝修改 PWM 或启动配置"
         compatible = self._compatible()
-        if not is_zero3w(self._model(), compatible):
+        if not self.orange and not is_zero3w(self._model(), compatible):
             return ("未识别 Radxa Zero 3W 板卡档案；不对 Zero 3E 或其他变体猜测引脚映射"
                     f"（model={self._model()!r}, compatible={compatible!r}）")
-        if "rk35xx" not in self.kernel_release or not self.kernel_release.startswith("6.1."):
+        if self.orange and (not self.kernel_release.startswith("6.6.") or "vendor-sun60iw2" not in self.kernel_release):
+            return "Orange Pi PWM 仅支持经核对的 Armbian 6.6 vendor-sun60iw2 档案"
+        if not self.orange and ("rk35xx" not in self.kernel_release or not self.kernel_release.startswith("6.1.")):
             return "当前内核不在已支持的 Armbian 6.1 vendor-rk35xx 档案内"
         if not self.armbian_release.is_file():
             return "未检测到 Armbian 系统标记"
@@ -148,6 +182,29 @@ class SetupManager:
             return "无法检查 Armbian boot.cmd overlay 支持能力"
         if "overlay_error" not in boot_cmd or "user_overlays" not in boot_cmd or "overlay-user" not in boot_cmd:
             return "当前 boot.cmd 未确认包含 user_overlays/overlay-user 加载逻辑"
+        if self.orange:
+            try:
+                command = (self.boot_env.parent / "boot.cmd").read_bytes()
+                image = (self.boot_env.parent / "boot.scr").read_bytes()
+                header = bytearray(image[:64])
+                magic, crc, _, size, _, _, data_crc = struct.unpack(">7I", header[:28])
+                header[4:8] = b"\0" * 4
+                payload = image[64:]
+                if not (magic == 0x27051956 and image[30:32] == b"\x06\x00"
+                        and len(payload) == size and zlib.crc32(header) == crc
+                        and zlib.crc32(payload) == data_crc and payload[4:8] == b"\0" * 4
+                        and int.from_bytes(payload[:4], "big") == len(command) and payload[8:] == command):
+                    return "boot.scr 与 boot.cmd 不匹配；拒绝修改启动配置"
+                text = self.boot_env.read_text("utf-8")
+                for key, value in (("overlay_prefix", "sun60i-a733"), ("fdtfile", "allwinner/sun60i-a733-orangepi-zero3w.dtb")):
+                    values = [v.strip() for v in re.findall(r"(?m)^\s*" + key + r"\s*=\s*([^\r\n#]+)", text)]
+                    if values != [value]:
+                        return "Orange Pi 启动档案不匹配：" + key
+            except (OSError, ValueError, struct.error):
+                return "无法验证 Orange Pi boot.scr/DTB；拒绝修改启动配置"
+            conflict = self._pe3_conflict()
+            if conflict:
+                return conflict
         extlinux = self.boot_env.parent / "extlinux" / "extlinux.conf"
         if extlinux.is_file():
             try:
@@ -156,6 +213,34 @@ class SetupManager:
                 return "发现 extlinux.conf 但无法判断启动配置；拒绝修改可能未生效的 armbianEnv.txt"
             if re.search(r"(?m)^\s*fdtoverlays\s+", text):
                 return "发现 extlinux fdtoverlays 启动配置；当前 helper 仅支持 Armbian boot.scr，拒绝改写另一套启动配置"
+        return ""
+
+    def _pe3_conflict(self):
+        """Never enable PWM over an already enabled SPI/I2C/UART PE3 consumer."""
+        groups = set()
+        for pins in self.tree_root.rglob("pins"):
+            try:
+                if b"PE3" in pins.read_bytes().split(b"\0"):
+                    ref = (pins.parent / "phandle").read_bytes()
+                    if len(ref) == 4:
+                        groups.add(ref)
+            except OSError:
+                continue
+        allowed = self._symbol_node("pwm0_0")
+        for refs in self.tree_root.rglob("pinctrl-0"):
+            node = refs.parent
+            if node == allowed:
+                continue
+            ancestors = [node, *node.parents]
+            if any(self._read_text(p / "status", "okay") not in ("okay", "ok")
+                   for p in ancestors if p == self.tree_root or self.tree_root in p.parents):
+                continue
+            try:
+                data = refs.read_bytes()
+            except OSError:
+                return "无法核验 PE3 的设备树占用状态"
+            if any(data[i:i+4] in groups for i in range(0, len(data), 4)):
+                return "PE3 已被其他启用的设备树节点占用：" + str(node.relative_to(self.tree_root))
         return ""
 
     def _symbol_node(self, name: str) -> Path | None:
@@ -182,7 +267,7 @@ class SetupManager:
             return default
 
     def _tree_mapping(self, pin_id: str) -> dict:
-        _, function, controller_symbol, pinctrl_symbol, _ = PIN_OVERLAYS[pin_id]
+        _, function, controller_symbol, pinctrl_symbol, _ = self.pin_overlays[pin_id]
         controller = self._symbol_node(controller_symbol)
         pinctrl = self._symbol_node(pinctrl_symbol)
         if not controller or not controller.is_dir() or not pinctrl or not pinctrl.is_dir():
@@ -194,13 +279,22 @@ class SetupManager:
         try:
             ctrl_refs = ctrl_pin.read_bytes()
             pin_ref = pin_phandle.read_bytes()
-            active = (status == "okay" and names.split()[:1] == ["active"]
-                      and len(pin_ref) == 4 and pin_ref in ctrl_refs)
+            active = (status in ("okay", "ok") and names.replace("\0", " ").split()[:1] == ["active"]
+                      and len(pin_ref) == 4 and len(ctrl_refs) % 4 == 0
+                      and pin_ref in [ctrl_refs[i:i+4] for i in range(0, len(ctrl_refs), 4)])
+            if self.orange:
+                active = active and self._read_text(pinctrl / "pins") == "PE3" and self._read_text(pinctrl / "function") == "pwm0_0"
+                parent = self._symbol_node("pwm0")
+                if not parent or self._read_text(parent / "status") != "okay":
+                    active = False
         except OSError:
             active = False
         chip_entry = None
         try:
-            expected_node = controller.resolve()
+            expected_node = (self._symbol_node("pwm0") if self.orange else controller)
+            if expected_node is None:
+                return {"compatible": False, "reason": "缺少 PWM0 控制器"}
+            expected_node = expected_node.resolve()
             for chip in self.pwm_root.glob("pwmchip*"):
                 of_node = chip / "device" / "of_node"
                 try:
@@ -267,7 +361,7 @@ class SetupManager:
         pins = []
         configured_any = False
         ready_any = False
-        for pin_id, (number, function, controller, pinctrl, overlay_id) in PIN_OVERLAYS.items():
+        for pin_id, (number, function, controller, pinctrl, overlay_id) in self.pin_overlays.items():
             try:
                 _, _, entries = self._config()
             except SetupError as exc:
@@ -320,6 +414,8 @@ class SetupManager:
                          "reason": reason, "chip": (tree.get("controller") or {}).get("chip"),
                          "device": (tree.get("controller") or {}).get("device"),
                          "pinctrl_active": tree.get("pinctrl_active", False)})
+            if self.orange:
+                pins[-1].update(tach_header_pin=24, tach_line="PE0", tach_gpio=self._orange_tach_gpio())
         if ready_any:
             overall, reason = "runtime_available", "至少一个物理 PWM 引脚已验证可运行"
         elif any(p["state"] == "reboot_required" for p in pins):
@@ -336,7 +432,7 @@ class SetupManager:
             overall, reason = "unsupported", profile_error
         else:
             overall, reason = "unavailable", "当前设备环境不满足 PWM 自动配置条件"
-        return {"profile": PROFILE, "board": self._model(), "compatible": self._compatible(),
+        return {"profile": self.profile, "board": self._model(), "compatible": self._compatible(),
                 "kernel": self.kernel_release, "state": overall,
                 "reason": reason, "overlay_supported": any(p["overlay_available"] for p in pins),
                 "reboot_required": overall in ("reboot_required", "rollback_reboot_required"), "mapped_pins": pins}
@@ -344,8 +440,18 @@ class SetupManager:
     def status(self) -> dict:
         return self._runtime_and_status()
 
+    def _orange_tach_gpio(self):
+        for chip in self.gpio_root.glob("gpiochip*"):
+            try:
+                if ((chip / "label").read_text().strip() == "2000000.pinctrl"
+                        and int((chip / "ngpio").read_text()) > 128):
+                    return int((chip / "base").read_text()) + 128
+            except (OSError, ValueError):
+                continue
+        return None
+
     def preview(self, pin_id: str) -> dict:
-        if pin_id not in PIN_OVERLAYS:
+        if pin_id not in self.pin_overlays:
             raise SetupError("未知 PWM 物理引脚档案")
         status = self._runtime_and_status()
         pin = next(p for p in status["mapped_pins"] if p["id"] == pin_id)
@@ -388,10 +494,10 @@ class SetupManager:
             raise SetupError("确认凭据无效或已过期，请重新生成配置预览")
         if self._profile_error():
             raise SetupError(self._profile_error())
-        if not self._overlay_available(PIN_OVERLAYS[pin_id][4]):
+        if pin_id not in self.pin_overlays or not self._overlay_available(self.pin_overlays[pin_id][4]):
             raise SetupError("受信 PWM overlay 已不可用，请重新检查镜像")
         current, _, entries = self._config()
-        overlay_id = PIN_OVERLAYS[pin_id][4]
+        overlay_id = self.pin_overlays[pin_id][4]
         if overlay_id in entries:
             return {"state": "reboot_required", "already_configured": True,
                     "pin_id": pin_id, "reboot_required": True}
@@ -441,7 +547,7 @@ class SetupManager:
                 "reboot_required": True}
 
     def rollback(self, pin_id: str, confirm: bool) -> dict:
-        if not confirm or pin_id not in PIN_OVERLAYS:
+        if not confirm or pin_id not in self.pin_overlays:
             raise SetupError("回滚需要明确确认并提供已知 PWM 引脚")
         profile_error = self._profile_error()
         if profile_error:
@@ -449,7 +555,7 @@ class SetupManager:
         runtime = self._tree_mapping(pin_id)
         if runtime.get("ready"):
             raise SetupError("该物理 PWM 引脚当前已在运行设备树中生效；为避免中断正在使用的风扇，不能在线回滚")
-        _, _, _, _, overlay_id = PIN_OVERLAYS[pin_id]
+        _, _, _, _, overlay_id = self.pin_overlays[pin_id]
         old, newline, entries = self._config()
         if overlay_id not in entries:
             self._remove_pending_pin(pin_id)

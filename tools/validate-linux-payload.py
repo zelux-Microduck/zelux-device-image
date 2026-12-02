@@ -3,6 +3,7 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
 files = set(root.glob("*.sh")) | set((root / "tools").rglob("*.sh"))
+files |= set((root / "tools").glob("*.py"))
 files |= {p for p in (root / "overlay").rglob("*") if p.is_file()
           and "__pycache__" not in p.parts and p.suffix != ".pyc"}
 bad = [str(p.relative_to(root)) for p in sorted(files)

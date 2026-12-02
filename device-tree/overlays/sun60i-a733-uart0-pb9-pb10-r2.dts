@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: GPL-2.0
+// Orange Pi Zero 3W HAT physical 8/10 = PB9/PB10; vendor commit
+// 2ac08e8c7cdc28abbdc5c9a9dd812f887ae9c79f (non-FPGA).
+/dts-v1/;
+/plugin/;
+/ { compatible = "xunlong,orangepi-zero3w"; };
+&uart0_pins_active {
+    pins = "PB9", "PB10";
+    function = "uart0";
+    drive-strength = <10>;
+    bias-pull-up;
+};
+&uart0_pins_sleep {
+    pins = "PB9", "PB10";
+    function = "gpio_in";
+    bias-pull-up;
+};
+&uart0 {
+    pinctrl-names = "default", "sleep";
+    pinctrl-0 = <&uart0_pins_active>;
+    pinctrl-1 = <&uart0_pins_sleep>;
+    // Vendor uart-ng reads this and requests its parent rate before caching uartclk.
+    clock-frequency = <48000000>;
+    status = "okay";
+};
+// UART1 (Bluetooth) shares APB-UART. Request the SAME rate, not a second rate.
+// Leave its pins, flow control and enable state unchanged.
+&uart1 { clock-frequency = <48000000>; };
+// Configure at the clock provider before UART consumers cache their rates.
+&ccu {
+    // Shared clock: 480MHz / 10 = 48MHz; exact 1Mbps and 1.5Mbps divisors.
+    assigned-clocks = <&ccu 46>;
+    assigned-clock-parents = <&ccu 5>;
+    assigned-clock-rates = <48000000>;
+};

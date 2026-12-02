@@ -49,11 +49,9 @@ command -v "$PY" >/dev/null 2>&1 || die "没有 /usr/bin/python3"
 
 python_has() {
     local mod="$1"
-    if [ -x "${VENV}/bin/python" ]; then
-        "${VENV}/bin/python" -c "import ${mod}" >/dev/null 2>&1
-    else
-        PYTHONPATH="${PYLIB}" "$PY" -c "import ${mod}" >/dev/null 2>&1
-    fi
+    local selected_py
+    selected_py="$(/usr/local/bin/zeluxd-run --python)" || return 1
+    PYTHONPATH="${PYLIB}${PYTHONPATH:+:$PYTHONPATH}" "$selected_py" -c "import ${mod}" >/dev/null 2>&1
 }
 
 if [ "$CHECK_ONLY" -eq 1 ]; then
@@ -61,7 +59,7 @@ if [ "$CHECK_ONLY" -eq 1 ]; then
         log "依赖已就绪"
         exit 0
     fi
-    log "缺 fastapi / uvicorn"
+    log "核心依赖验证失败（FastAPI / Uvicorn / cryptography / WebSocket），见解释器探测错误"
     exit 1
 fi
 
@@ -85,9 +83,10 @@ else
 fi
 
 if ! "${PIP_CMD[@]}" --version >/dev/null 2>&1; then
+    [ "$OFFLINE" -eq 0 ] || die "--offline: no usable pip; refusing apt/network fallback"
     log "没有可用的 pip。试 apt 的发行版包（不保证版本够新）"
     if command -v apt-get >/dev/null 2>&1; then
-        apt-get install -y --no-install-recommends python3-fastapi python3-uvicorn \
+        apt-get install -y --no-install-recommends python3-fastapi python3-uvicorn python3-cryptography python3-websockets \
             || log "apt 装不上（现场没网就算了）"
     fi
     if python_has fastapi && python_has uvicorn; then
@@ -138,4 +137,4 @@ if python_has fastapi && python_has uvicorn; then
     log "好了（$MODE）"
     exit 0
 fi
-die "装完还是 import 不到 fastapi/uvicorn：看上面的 pip 报错"
+die "安装后核心依赖或版本仍未通过验证：看上面的解释器与 pip 报错"

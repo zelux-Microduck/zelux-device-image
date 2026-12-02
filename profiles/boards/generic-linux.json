@@ -1,0 +1,11 @@
+{
+  "schema": "zelux.board-profile/v1",
+  "id": "generic-linux",
+  "name": "Generic ARM64 Linux (manual wiring)",
+  "status": "manual",
+  "architecture": "aarch64",
+  "compatible": [],
+  "defaults": {"servo_port": null, "i2c_bus": null},
+  "pwm_setup": null,
+  "legacy_wifi_recovery": false
+}

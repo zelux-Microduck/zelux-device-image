@@ -5,6 +5,19 @@
 ZELUX 设备镜像、增量安装、首启服务和烧写工具。本仓库不再拥有 Studio、Agent
 或驱动源代码；正式构建应按 `components.lock.yaml` 下载并校验各组件 Release。
 
+公共运行时支持通过板卡档案选择接线和板级能力：`radxa-zero3w` 保留现有支持，
+`generic-linux` 提供显式接线入口，`orangepi-zero3w` 提供显式选择的 UART0 接入档案，
+要求先释放串口控制台；Orange Pi 风扇链路已有实现，硬件和整机验收仍待完成。
+使用方法与镜像边界见 [公共运行时与板卡配置](docs/board-runtime.md)。
+
+同一块 RPI Robot HAT 的连接证据、只读信息采集和待核实项见
+[Orange Pi Zero 3W + HAT 接入](docs/orangepi-zero3w-hat.md)。
+串口释放、getty 管理及重启后自动检查见[板卡初始化自动化](docs/board-initialization.md)。
+首启/增量边界、风扇启用、配置迁移和跨板回归见[Orange Pi 适配收尾与验收](docs/orangepi-closeout.md)。
+D1 HAT 选择、J7 外设绑定与自动主控识别见
+[Board / HAT / 外设分层设计](docs/hat-layer-design.md)和
+[实现与使用说明](docs/hat-layer-implementation.md)（代码已实现，实机验收待完成）。
+
 ## 组件装配
 
 ### 开发环境组件

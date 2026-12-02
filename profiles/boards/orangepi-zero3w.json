@@ -1,0 +1,16 @@
+{
+  "schema": "zelux.board-profile/v1",
+  "id": "orangepi-zero3w",
+  "name": "Orange Pi Zero 3W (manual; hardware acceptance pending)",
+  "status": "manual",
+  "architecture": "aarch64",
+  "compatible": ["xunlong,orangepi-zero3w"],
+  "models": ["Orange Pi Zero 3W"],
+  "defaults": {"servo_port": "/dev/ttyS0", "i2c_bus": null},
+  "pwm_setup": "orangepi-zero3w-armbian-sun60iw2-pwm.v1",
+  "legacy_wifi_recovery": false,
+  "headers": {"main-40pin": {
+    "21": {"header_pin": 21, "soc_pin": "PE3", "pwm_pin_id": "orangepi-zero3w-pin21-pwm0-pe3", "function": "PWM0_PE3"},
+    "24": {"header_pin": 24, "soc_pin": "PE0", "gpio_line": "PE0", "gpio_chip_label": "2000000.pinctrl", "gpio_offset": 128}
+  }}
+}

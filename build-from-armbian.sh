@@ -20,6 +20,7 @@
 set -euo pipefail
 
 BASE=${BASE:-/root/off.img}
+BOARD=${ZELUX_BOARD:-radxa-zero3w}
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 SRC=${SRC:-$SCRIPT_DIR/components}
 WHEELS=${WHEELS:-/root/wh313}
@@ -59,6 +60,7 @@ pick_loop() {
 
 # ---------------------------------------------------------------------- 0
 step "0/10 前置检查"
+[ "$BOARD" = "radxa-zero3w" ] || die "此整盘构建器仅适配瑞莎分区与启动链；其他板卡请在其原生系统使用 install.sh --board generic-linux"
 python3 "$SCRIPT_DIR/tools/robotd_component.py" verify --source "$SRC/robotd" --lock "$SRC/components.lock.yaml"
 python3 "$SCRIPT_DIR/tools/policy_component.py" verify --source "$SRC/policies" --robotd "$SRC/robotd" --lock "$SRC/components.lock.yaml"
 [ "$(id -u)" -eq 0 ] || die "要 root"
@@ -121,13 +123,17 @@ log "已挂载，可用空间：$(df -h "$MNT" | awk 'NR==2{print $4}')"
 
 # ---------------------------------------------------------------------- 3
 step "3/10 注入 overlay（ZELUX 的脚本 / 单元 / 配置）"
-tar -C "$SRC/overlay" --exclude=__pycache__ --exclude='*.pyc' -cf - . | tar -C "$MNT" -xf -
+tar -C "$SRC/overlay" --exclude=__pycache__ --exclude='*.pyc' \
+    --exclude='./etc/zelux/zelux.toml' --exclude='./etc/udev/rules.d/99-zelux.rules' \
+    -cf - . | tar -C "$MNT" -xf -
 # Keep boot executables runnable when the source checkout was assembled on Windows.
 for script in "$SRC/overlay/usr/local/bin/"* "$SRC/overlay/usr/local/sbin/"*; do
     [ ! -f "$script" ] || sed -i 's/\r$//' "$MNT/${script#"$SRC/overlay/"}"
 done
 mkdir -p "$MNT/usr/local/libexec"
 install -D -m 0755 "$SCRIPT_DIR/tools/build-pwm-overlays.sh" "$MNT/usr/local/libexec/zelux-build-pwm-overlays"
+install -D -m 0755 "$SCRIPT_DIR/tools/prepare-orangepi-uart.py" "$MNT/usr/local/sbin/zelux-board-init"
+install -D -m 0755 "$SCRIPT_DIR/tools/migrate-board-config.py" "$MNT/usr/local/sbin/zelux-config-migrate"
 log "overlay 文件数：$(find "$SRC/overlay" -type f | wc -l)"
 
 # ---------------------------------------------------------------------- 4
@@ -135,6 +141,14 @@ step "4/10 注入 software 到 /opt/zelux/releases/$VERSION"
 REL="$MNT/opt/zelux/releases/$VERSION"
 mkdir -p "$REL" "$MNT/opt/zelux/releases"
 cp -a "$SRC/software/." "$REL/software/"
+mkdir -p "$MNT/usr/share/zelux/boards"
+cp "$SCRIPT_DIR/profiles/boards/"*.json "$MNT/usr/share/zelux/boards/"
+mkdir -p "$MNT/usr/share/zelux/hats"
+cp "$SCRIPT_DIR/profiles/hats/"*.json "$MNT/usr/share/zelux/hats/"
+python3 "$SCRIPT_DIR/overlay/usr/local/lib/zelux/board_profile.py" \
+    --profiles "$SCRIPT_DIR/profiles/boards" --root "$MNT" --board "$BOARD" --apply \
+    --agent-template "$SRC/overlay/etc/zelux/zelux.toml" \
+    --robot-template "$SRC/robotd/config/robotd.toml" >/dev/null
 python3 "$SCRIPT_DIR/tools/robotd_component.py" install --source "$SRC/robotd" --root "$MNT" --lock "$SRC/components.lock.yaml"
 python3 "$SCRIPT_DIR/tools/policy_component.py" install --source "$SRC/policies" --robotd "$SRC/robotd" --root "$MNT" --lock "$SRC/components.lock.yaml"
 "$MNT/usr/local/libexec/zelux-build-pwm-overlays" "$MNT/boot" "$MNT" "$SCRIPT_DIR/device-tree/overlays"
@@ -319,7 +333,8 @@ find "$MNT/etc/NetworkManager/system-connections" -name "*.nmconnection" -exec c
 find "$MNT/etc/NetworkManager/system-connections" -name "*.nmconnection" -exec chown 0:0 {} + 2>/dev/null || true
 
 # 开服务（手写软链，不依赖宿主 systemd 版本）
-for u in zeluxd zelux-fand zelux-pwm-setupd zelux-firstboot; do
+touch "$MNT/etc/zelux/image-firstboot.enabled"
+for u in zeluxd zelux-fand zelux-pwm-setupd zelux-robot-configd zelux-firstboot; do
     ln -sfn "/etc/systemd/system/$u.service" "$WANTS/$u.service"
 done
 rm -f "$WANTS/zelux-update.service"    # oneshot，只能人工/OTA 触发
@@ -334,7 +349,7 @@ if [ -f "$MNT/etc/systemd/system/zelux-selfheal.timer" ]; then
 else
     warn "缺 zelux-selfheal.timer —— 没有自愈兜底"
 fi
-log "已 enable：zeluxd zelux-fand zelux-pwm-setupd zelux-firstboot"
+log "已 enable：zeluxd zelux-fand zelux-pwm-setupd zelux-robot-configd zelux-firstboot"
 
 # ---------------------------------------------------------------------- 9
 step "9/10 自检（不通过就不出包）"
@@ -366,7 +381,7 @@ chk "zeluxd 已 enable" test -L "$WANTS/zeluxd.service"
 #   · zeluxd 不能依赖 network-online.target（热点模式永远不满足，白等 20 秒）
 chk "zeluxd 不排在首启之后" bash -c "! grep -q '^After=.*zelux-firstboot' '$MNT/etc/systemd/system/zeluxd.service'"
 chk "zeluxd 不依赖 network-online" bash -c "! grep -qE '^(After|Wants)=.*network-online' '$MNT/etc/systemd/system/zeluxd.service'"
-chk "首启用 restart 而非 try-restart" bash -c "grep -q 'systemctl restart zeluxd' '$MNT/usr/local/bin/zelux-firstboot'"
+chk "首启非阻塞提交 Agent 启动" grep -q 'systemctl --no-block restart zeluxd' "$MNT/usr/local/bin/zelux-firstboot"
 chk "自愈 timer 在" test -f "$MNT/etc/systemd/system/zelux-selfheal.timer"
 chk "自愈 timer 已 enable" test -L "$MNT/etc/systemd/system/timers.target.wants/zelux-selfheal.timer"
 chk "首启脚本可执行" test -x "$MNT/usr/local/bin/zelux-firstboot"

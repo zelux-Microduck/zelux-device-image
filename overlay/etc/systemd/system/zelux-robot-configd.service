@@ -1,0 +1,31 @@
+[Unit]
+Description=ZELUX restricted offline robot protocol configuration
+After=local-fs.target
+Before=zeluxd.service
+
+[Service]
+Type=simple
+User=root
+Group=zelux
+ExecStart=/usr/bin/python3 /usr/local/sbin/zelux-robot-configd
+RuntimeDirectory=zelux
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=-/etc/robot /run
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+
+[Install]
+WantedBy=multi-user.target

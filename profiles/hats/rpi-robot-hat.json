@@ -1,0 +1,28 @@
+{
+  "schema": "zelux.hat-wiring/v1",
+  "id": "rpi-robot-hat",
+  "source_revision": "D1 working schematic exported with KiCad; deployed PCB revision must be confirmed",
+  "connector": {"reference": "J4", "pins": 40, "numbering": "physical-header-not-SoC-GPIO"},
+  "authorizes_board_pinmux": false,
+  "uart": {
+    "tx_header_pin": 8,
+    "rx_header_pin": 10,
+    "tx_net_suffix": "IO_14",
+    "rx_net_suffix": "IO_15",
+    "ttl_connectors": ["J13", "J14"],
+    "direction_control": "HAT logic; do not invent a host direction GPIO"
+  },
+  "fan_existing_wiring": {
+    "evidence": "Existing Radxa instance: PWM on physical pin 21 and tach on physical pin 24; schematic confirms J7 routing only, not fan electrical interface",
+    "connector": "J7",
+    "pwm_header_pin": 21,
+    "pwm_connector_pin": 4,
+    "tach_header_pin": 24,
+    "tach_connector_pin": 3,
+    "vcc_connector_pin": 2,
+    "vcc_schematic_volts": 3.3,
+    "ground_connector_pin": 1,
+    "polarity": "preserve verified per-instance setting; do not infer from board model"
+  },
+  "target_board_mapping": "unresolved: require target pinout, kernel UART/PWM nodes, GPIO lines and power validation"
+}

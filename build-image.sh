@@ -402,7 +402,9 @@ require_rootfs() {
 inject_overlay() {
     require_rootfs
     step "注入 overlay"
-    rsync -aHAX --numeric-ids --exclude=__pycache__/ --exclude='*.pyc' "$OVERLAY_DIR/" "$MNT/"
+    rsync -aHAX --numeric-ids --exclude=__pycache__/ --exclude='*.pyc' \
+        --exclude='etc/zelux/zelux.toml' --exclude='etc/udev/rules.d/99-zelux.rules' \
+        "$OVERLAY_DIR/" "$MNT/"
     # A Windows working tree can still contain CRLF despite the checkout attributes.
     # Normalize the image copies only; do not rewrite the developer's source checkout.
     local script
@@ -411,6 +413,8 @@ inject_overlay() {
     done
     mkdir -p "$MNT/usr/local/libexec"
     install -D -m 0755 "$SCRIPT_DIR/tools/build-pwm-overlays.sh" "$MNT/usr/local/libexec/zelux-build-pwm-overlays"
+    install -D -m 0755 "$SCRIPT_DIR/tools/prepare-orangepi-uart.py" "$MNT/usr/local/sbin/zelux-board-init"
+    install -D -m 0755 "$SCRIPT_DIR/tools/migrate-board-config.py" "$MNT/usr/local/sbin/zelux-config-migrate"
     # 单元文件以 software/systemd 为唯一真源（overlay 里那份是给"手工 rsync"用的副本）
     local f b
     for f in "$UNITS_DIR"/*.service; do
@@ -918,7 +922,8 @@ enable_units() {
     mkdir -p "$wants"
     # 手写软链而不是 systemctl --root：不依赖宿主 systemd 版本，结果可预期
     local u
-    for u in zeluxd zelux-fand zelux-pwm-setupd zelux-firstboot; do
+    touch "$root/etc/zelux/image-firstboot.enabled"
+    for u in zeluxd zelux-fand zelux-pwm-setupd zelux-robot-configd zelux-firstboot; do
         ln -sfn "/etc/systemd/system/${u}.service" "$wants/${u}.service"
     done
     # sshd / NetworkManager：官方镜像一般已经开了，缺了就补
@@ -932,7 +937,7 @@ enable_units() {
     done
     # zelux-update 是 oneshot，故意**不** enable（只能人工/OTA 触发）
     rm -f "$wants/zelux-update.service"
-    log "已 enable：zeluxd zelux-fand zelux-pwm-setupd zelux-firstboot"
+    log "已 enable：zeluxd zelux-fand zelux-pwm-setupd zelux-robot-configd zelux-firstboot"
 }
 
 wheelhouse() {
@@ -1004,6 +1009,7 @@ verify_units() {
         "$MNT"/etc/systemd/system/zeluxd.service \
         "$MNT"/etc/systemd/system/zelux-fand.service \
         "$MNT"/etc/systemd/system/zelux-pwm-setupd.service \
+        "$MNT"/etc/systemd/system/zelux-robot-configd.service \
         "$MNT"/etc/systemd/system/zelux-firstboot.service \
         "$MNT"/etc/systemd/system/zelux-update.service >/tmp/zelux-verify.log 2>&1; then
         log "zelux-*.service 通过"
@@ -1250,6 +1256,7 @@ EOF
 
 # ---------------------------------------------------------------- 主流程
 main() {
+    [ "${ZELUX_BOARD:-radxa-zero3w}" = "radxa-zero3w" ] || die "此整盘构建器仅支持瑞莎启动链；其他主控使用其原生系统和通用增量安装器"
     python3 "$SCRIPT_DIR/tools/robotd_component.py" verify --source "$COMPONENT_ROOT/robotd" --lock "$COMPONENT_ROOT/components.lock.yaml"
     python3 "$SCRIPT_DIR/tools/policy_component.py" verify --source "$COMPONENT_ROOT/policies" --robotd "$COMPONENT_ROOT/robotd" --lock "$COMPONENT_ROOT/components.lock.yaml"
     check_platform
@@ -1331,6 +1338,14 @@ main() {
     step "6/10 注入 overlay + 软件"
     inject_overlay
     install_software
+    mkdir -p "$MNT/usr/share/zelux/boards"
+    cp "$SCRIPT_DIR/profiles/boards/"*.json "$MNT/usr/share/zelux/boards/"
+    mkdir -p "$MNT/usr/share/zelux/hats"
+    cp "$SCRIPT_DIR/profiles/hats/"*.json "$MNT/usr/share/zelux/hats/"
+    python3 "$SCRIPT_DIR/overlay/usr/local/lib/zelux/board_profile.py" \
+        --profiles "$SCRIPT_DIR/profiles/boards" --root "$MNT" --board radxa-zero3w --apply \
+        --agent-template "$OVERLAY_DIR/etc/zelux/zelux.toml" \
+        --robot-template "$COMPONENT_ROOT/robotd/config/robotd.toml" >/dev/null
     python3 "$SCRIPT_DIR/tools/robotd_component.py" install --source "$COMPONENT_ROOT/robotd" --root "$MNT" --lock "$COMPONENT_ROOT/components.lock.yaml"
     python3 "$SCRIPT_DIR/tools/policy_component.py" install --source "$COMPONENT_ROOT/policies" --robotd "$COMPONENT_ROOT/robotd" --root "$MNT" --lock "$COMPONENT_ROOT/components.lock.yaml"
     "$MNT/usr/local/libexec/zelux-build-pwm-overlays" "$MNT${BOOT_MNT_REL:-/boot}" "$MNT" "$SCRIPT_DIR/device-tree/overlays"

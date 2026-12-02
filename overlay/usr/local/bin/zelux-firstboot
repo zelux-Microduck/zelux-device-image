@@ -76,12 +76,19 @@ diag() {
 # HDMI 上直接出字（串口控制台被舵机总线占了，见 docs/02-硬件接线.md）
 # 板子的 debug 串口（ttyFIQ0）再兜一份：单分区镜像没有 FAT 可写时，
 # 一根 USB-TTL 接上去就是唯一的现场眼睛。
+board_wifi_recovery() {
+    python3 -c 'import sys; sys.path.insert(0, "/usr/local/lib/zelux"); from board_profile import wifi_recovery_allowed; sys.exit(0 if wifi_recovery_allowed() else 1)' 2>/dev/null
+}
+
 say() {
     local line
     line="$(printf '\n\033[1;36m[ZELUX]\033[0m %s\n' "$*")"
     printf '%s\n' "$line" >&2 || true
     local d
-    for d in /dev/tty1 /dev/ttyFIQ0; do
+    local consoles=(/dev/tty1)
+    # Only the verified Radxa profile may use its board-specific debug UART.
+    if board_wifi_recovery; then consoles+=(/dev/ttyFIQ0); fi
+    for d in "${consoles[@]}"; do
         [ -w "$d" ] && printf '%s\n' "$line" > "$d" 2>/dev/null || true
     done
 }
@@ -90,6 +97,7 @@ die() { log "$*"; exit 1; }
 
 # ---------------------------------------------------------------- 0. 前置
 [ "$(id -u)" -eq 0 ] || die "必须 root 运行（sudo zelux-firstboot）"
+[ -e /etc/zelux/image-firstboot.enabled ] || { log "未授权镜像首启；普通安装不修改分区、主机名或网络"; exit 0; }
 mkdir -p "$STATE_DIR" /run
 
 # 同一时刻只允许一个实例（systemd 和手工各起一次的情况真的会发生）
@@ -342,6 +350,7 @@ any_ip() {
 # 所以：首启发现"完全没网卡 + 设备树里也没有 wifi 节点"时，换另一张 dtb 重启一次。
 # 只做一次（.dtb-switched 打标记），绝不能陷入重启循环。
 try_switch_dtb() {
+    board_wifi_recovery || { diag "所选板卡不允许瑞莎 WiFi/DTB 修复，不修改设备树"; return 0; }
     local flag=/var/lib/zelux/.dtb-switched
     local env=/boot/armbianEnv.txt
     local exl=/boot/extlinux/extlinux.conf
@@ -446,8 +455,8 @@ if command -v nmcli >/dev/null 2>&1; then
     # Radxa Zero 3W 出货过两种 WiFi 模组：AP6212（Broadcom/brcmfmac）
     # 和 AIC8800（SDIO）。镜像两套固件+驱动都带了，但由 dtb 的 compatible 决定加载哪个。
     # 万一 dtb 选成另一款，wlan0 就不会出现 —— 这里主动补一脚 modprobe 兜底。
-    if [ -z "$IFACE" ]; then
-        diag "没检测到无线网卡，尝试手动加载 WiFi 驱动"
+    if [ -z "$IFACE" ] && board_wifi_recovery; then
+        diag "没检测到无线网卡，尝试手动加载此板卡的 WiFi 驱动"
         for m in brcmfmac aic8800_fdrv_sdio aic8800_bsp_sdio; do
             if modprobe "$m" 2>/dev/null; then
                 diag "  modprobe $m 成功"
@@ -626,6 +635,7 @@ if [ -x /usr/local/bin/zelux-deps ]; then
 fi
 
 # ---------------------------------------------------------------- 8. 收尾
+/usr/local/bin/zelux-deps --check || die "依赖验证失败；不写初始化完成标记，修复后可重试"
 VER="$(head -1 "$VERSION_FILE" 2>/dev/null || echo "unknown")"
 {
     printf 'version=%s\n' "$VER"
@@ -641,39 +651,14 @@ else
     say "配置完成，但没拿到 IP：接 HDMI 看提示，或插网线，或手机连 ${AP_SSID}"
 fi
 
-# ------------------------------------------------------------------ 9. 拉起 zeluxd
-# 这里踩过一个坑，必须写清楚，否则以后有人会"优化"回去：
-#   zeluxd.service 里有 RestartPreventExitStatus=78，意思是"依赖没装好就别 2 秒一次
-#   地重启刷日志"。副作用是：一旦它因 78 退出过，systemd 认为这个单元是 **stopped**
-#   且不打算再试。
-#   而 `systemctl try-restart` 只对 **正在运行** 的单元生效 —— 对已 stopped 的单元
-#   它直接返回成功、什么也不做（连错误都没有，所以 `|| warn` 也不会触发）。
-#   结果就是：首启把依赖装好了，zeluxd 却永远起不来 → 热点能连、网页打不开。
-#   所以这里必须用 restart（它等价于 stop+start，对 stopped 单元也会 start）。
-systemctl restart zeluxd 2>/dev/null || warn "拉起 zeluxd 失败（journalctl -u zeluxd 看原因）"
-
-# 再等它把 8000 端口真正 listen 上，确认"网页确实能开"。
-# 这一步是给使用者一个确定的信号，也顺便把失败写进日志 —— 而不是让人对着转圈猜。
-if command -v ss >/dev/null 2>&1; then
-    listen_ok=0
-    for _ in $(seq 1 15); do
-        sleep 1
-        if ss -lnt 2>/dev/null | grep -q ":${PORT_CFG} "; then
-            listen_ok=1
-            break
-        fi
-    done
-    if [ "$listen_ok" -eq 1 ]; then
-        say "网页已就绪：http://${CURRENT_IP:-192.168.4.1}:${PORT_CFG}"
-        diag "zeluxd 已在 ${PORT_CFG} 上监听"
-    else
-        say "zeluxd 没在 ${PORT_CFG} 上监听，稍后再试一次，或看 journalctl -u zeluxd"
-        write_diag "ERROR zeluxd 未监听 ${PORT_CFG}（15 秒内）"
-        write_diag "ERROR zeluxd 状态: $(systemctl is-active zeluxd 2>/dev/null)/$(systemctl is-enabled zeluxd 2>/dev/null)"
-        write_diag "ERROR zeluxd journal: $(journalctl -u zeluxd -n 15 --no-pager 2>/dev/null | tr '\n' '|')"
-    fi
+# ------------------------------------------------------------------ 9. 排队启动 zeluxd
+# 本单元 Before=zeluxd.service；只能提交非阻塞 job 然后退出。
+# 同步 restart 或在此等待 HTTP 会等待排在自己之后的单元，形成启动死锁。
+if [ "${ZELUX_FIRSTBOOT_START_AGENT:-1}" = "1" ]; then
+    systemctl --no-block restart zeluxd 2>/dev/null || warn "提交 zeluxd 启动失败（journalctl -u zeluxd 看原因）"
+    diag "首启准备完成；Agent 启动作业已提交，HTTP 健康检查由安装器/服务外部执行"
 else
-    diag "没有 ss 命令，跳过端口监听确认"
+    diag "首启准备完成；遵守安装器 --no-restart，不提交 Agent 启动作业"
 fi
 
 log "完成（${VER}）"

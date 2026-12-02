@@ -15,6 +15,15 @@ loader.exec_module(setupd)
 
 
 class PwmSetupTests(unittest.TestCase):
+    def test_other_selected_board_never_uses_radxa_pwm_mapping(self):
+        profile_file = Path(self.tmp.name) / "board.json"
+        self.manager.board_file = profile_file
+        profile_file.write_text('{"schema":"zelux.board-profile/v1","id":"generic-linux","pwm_setup":null}')
+        reason = setupd.SetupManager._profile_error(self.manager)
+        self.assertIn("不会套用瑞莎引脚", reason)
+        profile_file.write_text('not json')
+        self.assertIn("配置损坏", setupd.SetupManager._profile_error(self.manager))
+
     def test_setup_unit_keeps_boot_writable_without_unprotecting_system_directories(self):
         unit = (SCRIPT.parents[3] / "etc/systemd/system/zelux-pwm-setupd.service").read_text("utf-8")
         settings = dict(line.split("=", 1) for line in unit.splitlines()

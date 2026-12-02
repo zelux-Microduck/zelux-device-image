@@ -1,8 +1,8 @@
 #!/bin/bash
 # =============================================================================
-# ZELUX Duck Studio —— 增量安装（已跑着 Radxa 官方系统的板子上，一条命令装好）
+# ZELUX Duck Studio —— 公共 ARM64 运行时增量安装（按板卡档案选择接线）
 #
-# 跑在哪：**板子上**（Radxa Zero 3W，官方 Debian 12 bookworm）。宿主机 x86 上只能 --pack。
+# 跑在哪：ARM64 Debian 系 Linux；瑞莎使用现有档案，其他板卡须明确已验证的接线。宿主机 x86 上只能 --pack。
 # 要什么权限：root（写 /etc、/usr/local、/opt，安装依赖，重启服务）。
 # 会改动什么：
 #   /etc/**（systemd 单元、NetworkManager 连接、zelux.toml、udev/polkit/tmpfiles）
@@ -19,6 +19,12 @@
 #   ./install.sh --pack                   # 在开发机上打离线包（不需要 root）
 #   sudo ./install.sh --dry-run           # 只打印会改哪些文件
 #   sudo ./install.sh --no-deps --no-restart
+#   sudo ./install.sh --image-firstboot    # explicitly authorize full image provisioning, not an upgrade
+#   sudo ./install.sh --servo-port /dev/ttyUSB0  # detected Board; verified custom UART
+#   sudo ./install.sh --board radxa-zero3w  # compatibility: assert detected identity, never override
+#   ./install.sh --list-boards             # read-only, no root or components needed
+#   ./install.sh --prepare-board --dry-run # read-only board preparation preview
+#   sudo ./install.sh --prepare-board --servo-power-disconnected --reboot
 #   sudo ./install.sh --rollback-last     # 手工回滚到上一次安装前的状态
 #
 # 幂等性：所有写操作都是"覆盖/链接"，重复跑结果一致；已存在的 auth.json 永不覆盖。
@@ -33,7 +39,7 @@ readonly COMPONENT_ROOT="${ZELUX_COMPONENT_ROOT:-$SCRIPT_DIR/components}"
 readonly STATE_DIR="/var/lib/zelux"
 readonly BACKUP_ROOT="$STATE_DIR/backup"
 readonly OPT_ROOT="/opt/zelux"
-readonly UNITS_ENABLED="zeluxd zelux-fand zelux-pwm-setupd zelux-firstboot"
+readonly UNITS_ENABLED="zeluxd zelux-fand zelux-pwm-setupd zelux-robot-configd zelux-firstboot"
 
 MODE="install"          # install | pack | rollback
 DEV_MODE=0
@@ -41,9 +47,29 @@ OFFLINE=0
 OFFLINE_PKG=""
 DO_DEPS=1
 DO_RESTART=1
-DO_FIRSTBOOT=1
+DO_FIRSTBOOT=0
 DRY_RUN=0
 ASSUME_YES=0
+BOARD="auto"
+BOARD_SERVO_PORT=""
+BOARD_I2C_BUS=""
+BOARD_ID=""
+PREPARE_POWER_ACK=0
+PREPARE_REBOOT=0
+
+board_args() {
+    BOARD_ARGS=(--profiles "$SRC_ROOT/profiles/boards" --board "$BOARD")
+    [ -z "$BOARD_SERVO_PORT" ] || BOARD_ARGS+=(--servo-port "$BOARD_SERVO_PORT")
+    [ -z "$BOARD_I2C_BUS" ] || BOARD_ARGS+=(--i2c-bus "$BOARD_I2C_BUS")
+}
+
+board_check() {
+    board_args
+    local result
+    result="$(python3 "$SRC_OVERLAY/usr/local/lib/zelux/board_profile.py" "${BOARD_ARGS[@]}" --check-identity)" || die "板卡配置预检失败；未写入配置"
+    BOARD_ID="$(printf '%s' "$result" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')"
+    log "板卡配置：$BOARD_ID（业务程序共用；本机配置不覆盖）"
+}
 
 TS="$(date +%Y%m%d-%H%M%S)"
 BACKUP="$BACKUP_ROOT/$TS"
@@ -92,12 +118,20 @@ while [ $# -gt 0 ]; do
             shift
             ;;
         --pack) MODE=pack; shift ;;
+        --list-boards) MODE=boards; shift ;;
+        --prepare-board) MODE=prepare-board; shift ;;
+        --servo-power-disconnected) PREPARE_POWER_ACK=1; shift ;;
+        --reboot) PREPARE_REBOOT=1; shift ;;
         --rollback-last) MODE=rollback; shift ;;
         --no-deps) DO_DEPS=0; shift ;;
         --no-restart) DO_RESTART=0; shift ;;
         --no-firstboot) DO_FIRSTBOOT=0; shift ;;
+        --image-firstboot) DO_FIRSTBOOT=1; shift ;;
         --dry-run) DRY_RUN=1; shift ;;
         --yes|-y) ASSUME_YES=1; shift ;;
+        --board) need_val "$1" $#; BOARD="$2"; shift 2 ;;
+        --servo-port) need_val "$1" $#; BOARD_SERVO_PORT="$2"; shift 2 ;;
+        --i2c-bus) need_val "$1" $#; BOARD_I2C_BUS="$2"; shift 2 ;;
         -h|--help) usage ;;
         *) die "不认识的参数：$1（--help 看全部）" ;;
     esac
@@ -186,6 +220,12 @@ do_pack() {
     mkdir -p "$stage/$name/tools" "$stage/$name/device-tree"
     cp "$SCRIPT_DIR/tools/robotd_component.py" "$stage/$name/tools/"
     cp "$SCRIPT_DIR/tools/policy_component.py" "$stage/$name/tools/"
+    cp "$SCRIPT_DIR/tools/collect-board-info.py" "$stage/$name/tools/"
+    cp "$SCRIPT_DIR/tools/prepare-orangepi-uart.py" "$stage/$name/tools/"
+    cp "$SCRIPT_DIR/tools/migrate-board-config.py" "$stage/$name/tools/"
+    mkdir -p "$stage/$name/profiles"
+    cp -a "$SCRIPT_DIR/profiles/boards" "$stage/$name/profiles/boards"
+    cp -a "$SCRIPT_DIR/profiles/hats" "$stage/$name/profiles/hats"
     cp "$COMPONENT_ROOT/components.lock.yaml" "$stage/$name/components.lock.yaml"
     cp -a "$COMPONENT_ROOT/robotd" "$stage/$name/robotd"
     if [ -d "$COMPONENT_ROOT/policies" ]; then
@@ -229,7 +269,7 @@ check_preflight() {
     arch="$(uname -m)"
     case "$arch" in
         aarch64|arm64) ;;
-        *) warn "当前架构是 $arch，不是 aarch64：能装，但服务很可能起不来（镜像目标是 Radxa Zero 3W）" ;;
+        *) die "当前架构是 $arch；公共运行时仅支持 aarch64/arm64" ;;
     esac
     if [ -r /etc/os-release ]; then
         # 注意：必须在子 shell 里读。/etc/os-release 也有 VERSION=，直接 source 会把
@@ -262,6 +302,10 @@ record_absent() {
 
 backup_file() {
     local path="$1"
+    # The board renderer runs before the overlay; retain the original backup exactly once.
+    if [ -f "$MANIFEST" ] && awk -F '\t' -v p="$path" '$2 == p {found=1} END {exit !found}' "$MANIFEST"; then
+        return 0
+    fi
     if [ -e "$path" ] || [ -L "$path" ]; then
         mkdir -p "$BACKUP$(dirname "$path")"
         cp -a "$path" "$BACKUP$path" || die "备份 $path 失败"
@@ -274,7 +318,7 @@ backup_file() {
 # 只允许回滚 /etc /usr/local /opt/zelux /var/lib/zelux-fan 下的路径（防手滑）
 path_allowed() {
     case "$1" in
-        /etc/*|/usr/local/*|"$OPT_ROOT"/*|/var/lib/zelux-fan/*|/opt/robot/daemon/current|/usr/lib/sysusers.d/zelux-robot.conf) return 0 ;;
+        /etc/*|/usr/local/*|/usr/share/zelux/boards/*|/usr/share/zelux/hats/*|"$OPT_ROOT"/*|/var/lib/zelux-fan/*|/opt/robot/daemon/current|/usr/lib/sysusers.d/zelux-robot.conf) return 0 ;;
         *) return 1 ;;
     esac
 }
@@ -351,6 +395,15 @@ install_files() {
     done < "$BACKUP/planned.txt"
     # Backup fan inventory for migration rollback
     backup_file "/var/lib/zelux-fan/inventory.json"
+    backup_file "/usr/local/sbin/zelux-board-init"
+    backup_file "/usr/local/sbin/zelux-config-migrate"
+    backup_file "/etc/zelux/image-firstboot.enabled"
+    for f in "$SRC_ROOT/profiles/boards/"*.json; do
+        backup_file "/usr/share/zelux/boards/$(basename "$f")"
+    done
+    for f in "$SRC_ROOT/profiles/hats/"*.json; do
+        backup_file "/usr/share/zelux/hats/$(basename "$f")"
+    done
     ROLLBACK_ARMED=1
     log "已备份 $(grep -c '^file' "$MANIFEST" 2>/dev/null || echo 0) 个文件到 $BACKUP"
 
@@ -359,7 +412,9 @@ install_files() {
     # The template config is installed below only if the file doesn't already exist.
     rsync -aHAX --numeric-ids \
         --exclude 'opt/zelux/README.md' \
+        --exclude 'etc/NetworkManager/system-connections/' \
         --exclude 'etc/zelux/zelux.toml' \
+        --exclude 'etc/udev/rules.d/99-zelux.rules' \
         --exclude '__pycache__/' --exclude '*.pyc' \
         "$SRC_OVERLAY/" "/"
     # A package may have been assembled from a Windows checkout. Normalize installed copies so
@@ -368,6 +423,14 @@ install_files() {
         [ ! -f "$script" ] || sed -i 's/\r$//' "/${script#"$SRC_OVERLAY/"}"
     done
     install -D -m 0755 "$SRC_ROOT/tools/build-pwm-overlays.sh" /usr/local/libexec/zelux-build-pwm-overlays
+    install -D -m 0755 "$SRC_ROOT/tools/prepare-orangepi-uart.py" /usr/local/sbin/zelux-board-init
+    sed -i 's/\r$//' /usr/local/sbin/zelux-board-init
+    install -D -m 0755 "$SRC_ROOT/tools/migrate-board-config.py" /usr/local/sbin/zelux-config-migrate
+    sed -i 's/\r$//' /usr/local/sbin/zelux-config-migrate
+    mkdir -p /usr/share/zelux/boards
+    cp "$SRC_ROOT/profiles/boards/"*.json /usr/share/zelux/boards/
+    mkdir -p /usr/share/zelux/hats
+    cp "$SRC_ROOT/profiles/hats/"*.json /usr/share/zelux/hats/
 
     # Install template config only for brand-new installs (preserve existing user config)
     if [ ! -f "/etc/zelux/zelux.toml" ]; then
@@ -392,7 +455,7 @@ install_files() {
     rsync -aHAX --numeric-ids \
         --exclude '__pycache__/' --exclude '*.pyc' --exclude '.pytest_cache/' --exclude 'var/' \
         "$SRC_SOFTWARE/" "$rel_dir/software/"
-    if [ -d "$SRC_ROOT/device-tree/overlays" ] && [ -f /boot/armbianEnv.txt ]; then
+    if { [ "$BOARD_ID" = "radxa-zero3w" ] || [ "$BOARD_ID" = "orangepi-zero3w" ]; } && [ -d "$SRC_ROOT/device-tree/overlays" ] && [ -f /boot/armbianEnv.txt ]; then
         command -v dtc >/dev/null 2>&1 || die "设备树配置需要 dtc；请先安装 device-tree-compiler"
         /usr/local/libexec/zelux-build-pwm-overlays /boot / "$SRC_ROOT/device-tree/overlays"
     fi
@@ -473,6 +536,17 @@ ensure_user() {
 }
 
 configure_network() {
+    if [ "$DO_FIRSTBOOT" -eq 0 ]; then
+        log "增量安装：保留现有网络连接与主机名，不执行镜像网络初始化"
+        return 0
+    fi
+    local connection
+    for connection in "$SRC_OVERLAY/etc/NetworkManager/system-connections/"*.nmconnection; do
+        [ -f "$connection" ] || continue
+        if [ ! -e "/etc/NetworkManager/system-connections/$(basename "$connection")" ]; then
+            install -D -m 0600 "$connection" "/etc/NetworkManager/system-connections/$(basename "$connection")"
+        fi
+    done
     if ! command -v nmcli >/dev/null 2>&1; then
         warn "没有 nmcli：跳过热点连接文件（WiFi 兜底不可用）"
         return 0
@@ -499,10 +573,12 @@ enable_services() {
         fi
     done
     for u in $UNITS_ENABLED; do
+        if [ "$u" = "zelux-firstboot" ] && [ "$DO_FIRSTBOOT" -eq 0 ]; then continue; fi
         systemctl enable "$u.service" >/dev/null 2>&1 || warn "enable $u 失败"
     done
     systemctl restart zelux-fand.service || warn "zelux-fand 起不来（风扇会不转，看 journal）"
     systemctl restart zelux-pwm-setupd.service || warn "zelux-pwm-setupd 起不来（Studio 不能自动配置 PWM overlay）"
+    systemctl restart zelux-robot-configd.service || warn "zelux-robot-configd 起不来（Studio 不能离线配置舵机协议）"
     if [ "$DO_RESTART" -eq 1 ]; then
         systemctl restart zeluxd.service || warn "zeluxd 重启失败"
     fi
@@ -514,9 +590,10 @@ run_firstboot() {
         log "已经初始化过，跳过首启逻辑"
         return 0
     fi
-    step "首次初始化（口令 / hostname / 扩容 / WiFi 兜底）"
+    step "显式镜像初始化（口令 / hostname / 扩容 / WiFi 兜底）"
+    touch /etc/zelux/image-firstboot.enabled
     if [ -x /usr/local/bin/zelux-firstboot ]; then
-        /usr/local/bin/zelux-firstboot || warn "首启脚本有步骤失败（多数情况不影响开机，看上面的日志）"
+        ZELUX_FIRSTBOOT_START_AGENT=0 /usr/local/bin/zelux-firstboot || die "首启初始化未完成，请检查日志与备份"
     fi
 }
 
@@ -573,6 +650,28 @@ EOF
 
 # ---------------------------------------------------------------- 主流程
 main() {
+    if [ "$MODE" != "prepare-board" ] && { [ "$PREPARE_POWER_ACK" -eq 1 ] || [ "$PREPARE_REBOOT" -eq 1 ]; }; then
+        die "--servo-power-disconnected / --reboot 只用于 --prepare-board，不会隐式重启普通安装"
+    fi
+    if [ "$MODE" = "prepare-board" ]; then
+        [ "$BOARD" = "auto" ] || [ "$BOARD" = "orangepi-zero3w" ] || die "当前自动初始化仅支持 Orange Pi Zero 3W"
+        [ "$OFFLINE" -eq 0 ] && [ "$DEV_MODE" -eq 0 ] || die "先解压安装包，再运行 --prepare-board"
+        local prepare_args=()
+        if [ "$DRY_RUN" -eq 0 ]; then
+            prepare_args+=(--apply)
+            [ "$PREPARE_POWER_ACK" -eq 0 ] || prepare_args+=(--servo-power-disconnected)
+            [ "$PREPARE_REBOOT" -eq 0 ] || prepare_args+=(--reboot)
+        else
+            [ "$PREPARE_REBOOT" -eq 0 ] && [ "$PREPARE_POWER_ACK" -eq 0 ] || die "预览不能同时申请重启或确认硬件操作"
+        fi
+        "${ZELUX_PYTHON:-python3}" "$SCRIPT_DIR/tools/prepare-orangepi-uart.py" "${prepare_args[@]}"
+        return 0
+    fi
+    if [ "$MODE" = "boards" ]; then
+        "${ZELUX_PYTHON:-python3}" "$SCRIPT_DIR/overlay/usr/local/lib/zelux/board_profile.py" \
+            --profiles "$SCRIPT_DIR/profiles/boards" --list
+        return 0
+    fi
     if [ "$MODE" = "pack" ]; then
         do_pack
         return 0
@@ -593,12 +692,14 @@ main() {
 
     resolve_src
     check_preflight
+    board_check
 
     log "版本 $VERSION    源 $SRC_ROOT"
     if [ "$DRY_RUN" -eq 1 ]; then
         step "DRY RUN：以下是会写入/覆盖的路径（没有真写）"
         ( cd "$SRC_OVERLAY" && find . -type f -print ) | sed 's#^\./##' | sed 's#^#/#' >&2
         printf '/etc/systemd/system/{zeluxd,zelux-fand,zelux-firstboot,zelux-update}.service\n' >&2
+        printf '/usr/local/sbin/zelux-board-init\n' >&2
         printf '%s/releases/%s/software/**\n' "$OPT_ROOT" "$VERSION" >&2
         printf '%s/current -> releases/%s\n' "$OPT_ROOT" "$VERSION" >&2
         printf '\n会重启：zelux-fand, zeluxd（--no-restart 可跳过）\n' >&2
@@ -632,7 +733,15 @@ main() {
     backup_file /etc/systemd/system/robotd.service.d/20-zelux-runtime.conf
     backup_file /usr/local/bin/robotctl
     backup_file /etc/robot/robotd.toml
+    backup_file /etc/zelux/board.json
+    backup_file /etc/zelux/zelux.toml
+    backup_file /etc/udev/rules.d/99-zelux.rules
     backup_file /usr/lib/sysusers.d/zelux-robot.conf
+    ROLLBACK_ARMED=1
+    board_args
+    python3 "$SRC_OVERLAY/usr/local/lib/zelux/board_profile.py" "${BOARD_ARGS[@]}" \
+        --check-identity --apply --agent-template "$SRC_OVERLAY/etc/zelux/zelux.toml" \
+        --robot-template "$robot_source/config/robotd.toml" >/dev/null
     python3 "$SCRIPT_DIR/tools/robotd_component.py" install --source "$robot_source" --root / --lock "$robot_lock"
     python3 "$SCRIPT_DIR/tools/policy_component.py" install --source "$policy_source" --robotd "$robot_source" --root / --lock "$robot_lock"
     install_files
@@ -655,8 +764,8 @@ main() {
     udevadm control --reload-rules >/dev/null 2>&1 || true
     udevadm trigger --subsystem-match=tty >/dev/null 2>&1 || true
 
-    enable_services
     run_firstboot
+    enable_services
 
     if ! verify; then
         ROLLBACK_ARMED=1

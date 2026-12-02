@@ -6,8 +6,8 @@ agent: 1.7.0
 drivers: 1.5.0
 # Independently cross-built robotd delivery; no robotd source is owned here.
 fan: 1.2.0
-robotd: 0.15.0+hd1910.walk.v2.20261125.r3
-robotd_manifest_sha256: 173b5d76943b607d2f4fb57528609ea9cf042812f580ca27b89056c60ed833a1
+robotd: 0.15.0+api46.20261202.r4
+robotd_manifest_sha256: f4c42b1d02f082d8edbec16ef4ed0ad17c01b68bdf7548acac4a3953f42e695d
 # Optional model candidate. assemble-components pins its own manifest when supplied.
 # none is explicit: never download, select or enable a policy implicitly.
 policies: none

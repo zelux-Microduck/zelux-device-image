@@ -1,0 +1,105 @@
+#!/usr/bin/python3
+"""Restricted offline protocol configuration. Never starts robotd or accesses serial IO."""
+import asyncio
+import json
+import os
+from pathlib import Path
+import stat
+
+SOCKET = Path('/run/zelux/robot-config.sock')
+ROBOTCTL = '/opt/robot/daemon/current/bin/robotctl'
+PROTOCOLS = ('feetech-sts', 'dynamixel2')
+
+
+async def command(*args):
+    process = await asyncio.create_subprocess_exec(
+        *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+    try:
+        out, err = await asyncio.wait_for(process.communicate(), 5)
+    except BaseException:
+        if process.returncode is None:
+            process.kill()
+        await process.communicate()
+        raise
+    if process.returncode:
+        raise ValueError(err.decode(errors='replace')[:1000] or '配置工具执行失败')
+    return out.decode().strip()
+
+
+async def dispatch(request, runner=command):
+    if not isinstance(request, dict) or request.get('action') not in ('status', 'save'):
+        raise ValueError('离线配置仅支持读取和保存协议，不能启动或重启服务')
+    action = request['action']
+    allowed = {'action'} if action == 'status' else {'action', 'protocol', 'expected', 'confirmed'}
+    if set(request) - allowed:
+        raise ValueError('离线配置不接受路径、串口或其他参数')
+    args = [ROBOTCTL, 'servo-config']
+    if action == 'save':
+        if (request.get('protocol') not in PROTOCOLS or request.get('expected') not in PROTOCOLS
+                or request.get('confirmed') is not True):
+            raise ValueError('请选择有效协议并明确确认保存')
+        args += ['--protocol', request['protocol'], '--expected', request['expected'], '--confirmed']
+    # Missing socket is not evidence of a stopped service. Refuse starting/stopping/unknown
+    # states; robotctl also holds robotd's kernel instance lock across the entire operation.
+    state = await runner('/usr/bin/systemctl', 'show', 'robotd.service', '--property=ActiveState', '--value')
+    if state not in ('inactive', 'failed'):
+        raise ValueError('robotd 正在运行、启动或停止；不能离线修改，请刷新状态或检查 socket 配置')
+    result = json.loads(await runner(*args))
+    if (not isinstance(result, dict) or result.get('schema') != 'zelux.servo-protocol/v1'
+            or result.get('accepted') is not True or result.get('daemon_running') is not False
+            or result.get('runtime') is not None or result.get('saved') not in PROTOCOLS):
+        raise ValueError('离线配置工具未确认结果，请安装配套 robotctl')
+    return result
+
+
+async def handle(reader, writer, lock):
+    try:
+        raw = await asyncio.wait_for(reader.readline(), 3)
+        if not raw or len(raw) > 4096:
+            raise ValueError('请求为空或过长')
+        async with lock:
+            result = await dispatch(json.loads(raw))
+        response = {'ok': True, 'result': result}
+    except Exception as exc:
+        response = {'ok': False, 'error': str(exc) or '离线配置超时，结果未确认，请重新读取'}
+    try:
+        writer.write((json.dumps(response, ensure_ascii=False) + '\n').encode())
+        await asyncio.wait_for(writer.drain(), 3)
+    except (OSError, asyncio.TimeoutError):
+        pass
+    finally:
+        writer.close()
+        try:
+            await writer.wait_closed()
+        except OSError:
+            pass
+
+
+async def main():
+    import grp
+    os.umask(0o077)
+    SOCKET.parent.mkdir(parents=True, exist_ok=True)
+    if SOCKET.is_symlink():
+        raise RuntimeError('refusing symlink socket')
+    if SOCKET.exists():
+        if not stat.S_ISSOCK(SOCKET.stat().st_mode):
+            raise RuntimeError('refusing non-socket path')
+        # Do not remove a socket belonging to another live instance.
+        try:
+            _, writer = await asyncio.open_unix_connection(str(SOCKET))
+        except (FileNotFoundError, ConnectionRefusedError):
+            SOCKET.unlink(missing_ok=True)
+        else:
+            writer.close()
+            await writer.wait_closed()
+            raise RuntimeError('another configuration helper is running')
+    lock = asyncio.Lock()
+    server = await asyncio.start_unix_server(lambda r, w: handle(r, w, lock), path=str(SOCKET), limit=4096)
+    os.chown(SOCKET, 0, grp.getgrnam('zelux').gr_gid)
+    os.chmod(SOCKET, 0o660)
+    async with server:
+        await server.serve_forever()
+
+
+if __name__ == '__main__':
+    asyncio.run(main())

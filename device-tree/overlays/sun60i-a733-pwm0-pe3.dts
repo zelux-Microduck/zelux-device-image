@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: GPL-2.0
+// Orange Pi vendor Linux 2ac08e8c7cdc28abbdc5c9a9dd812f887ae9c79f:
+// pinctrl-sun60iw2.c PE3 mux4=pwm0_0; sun60iw2p1.dtsi PWM controller/channel layout.
+// RPI Robot HAT: physical pin21=PE3 PWM, pin24=PE0 optional tach.
+/dts-v1/;
+/plugin/;
+
+/ { compatible = "xunlong,orangepi-zero3w"; };
+
+&pwm0_0_pins_active {
+        pins = "PE3";
+        function = "pwm0_0";
+        drive-strength = <10>;
+};
+&pwm0_0_pins_sleep {
+        pins = "PE3";
+        function = "gpio_in";
+        bias-pull-down;
+};
+
+&pwm0 { status = "okay"; };
+&pwm0_0 {
+    pinctrl-names = "active", "sleep";
+    pinctrl-0 = <&pwm0_0_pins_active>;
+    pinctrl-1 = <&pwm0_0_pins_sleep>;
+    status = "okay";
+};

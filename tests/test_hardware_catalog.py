@@ -1,0 +1,179 @@
+import copy
+import importlib.util
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location("hardware_catalog_test", ROOT / "overlay/usr/local/lib/zelux/hardware_catalog.py")
+catalog = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(catalog)
+
+
+def topology(tach=False):
+    return {"schema": "zelux.hardware-topology/v1", "hats": [{"id": "hat-1", "profile_id": "elec-rpi-robot-hat-d1",
+        "upstream": {"board_header": "main-40pin", "wiring": "standard"}}],
+        "bindings": [{"device_id": "fan-1", "hat_id": "hat-1", "connector": "J7",
+        "usage": "fan-pwm-with-optional-tach", "tach": tach}]}
+
+
+class HardwareCatalogTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.tree = self.root / "proc/device-tree"
+        self.tree.mkdir(parents=True)
+        self.profiles = ROOT / "profiles/boards"
+
+    def detect(self, compatible=b"xunlong,orangepi-zero3w\0arm,sun60iw2p1\0"):
+        (self.tree / "compatible").write_bytes(compatible)
+        return catalog.detect_board(self.profiles, self.root)
+
+    def test_identity_states_and_manual_is_not_manual_selection(self):
+        self.assertEqual(catalog.detect_board(self.profiles, self.root)["state"], "identity_unavailable")
+        detected = self.detect()
+        self.assertEqual((detected["id"], detected["state"], detected["status"]),
+                         ("orangepi-zero3w", "acceptance_pending", "manual"))
+        self.assertEqual(self.detect(b"arm,sun60iw2p1\0")["state"], "unknown_board")
+        self.assertEqual(self.detect(b"radxa,zero-3w\0xunlong,orangepi-zero3w\0")["state"], "ambiguous_identity")
+        (self.tree / "model").write_bytes(b"Radxa ZERO 3E\0")
+        self.assertEqual(self.detect(b"radxa,zero3\0")["state"], "unknown_board")
+        (self.tree / "model").write_bytes(b"An unrelated board\0")
+        self.assertEqual(self.detect()["state"], "identity_mismatch")
+        self.assertEqual(self.detect(b"radxa,zero3\0xunlong,orangepi-zero3w\0")["state"], "ambiguous_identity")
+
+    def test_selected_file_cannot_override_identity(self):
+        selected = self.root / "etc/zelux/board.json"
+        selected.parent.mkdir(parents=True)
+        selected.write_text('{"id":"radxa-zero3w"}')
+        self.assertEqual(self.detect()["state"], "identity_mismatch")
+        with self.assertRaises(ValueError):
+            catalog.require_board(self.detect())
+        self.assertEqual(catalog.detect_board(self.profiles, self.root, check_selection=False)["id"], "orangepi-zero3w")
+
+    def test_d1_routes_are_board_specific_and_contain_no_linux_numbers(self):
+        hats = catalog.hat_catalog(ROOT / "profiles/hats")
+        self.assertEqual([h["model"] for h in hats], ["D1"])
+        orange = catalog.resolve_topology(self.detect(), hats, topology(True))[0]
+        radxa = catalog.resolve_topology(self.detect(b"radxa,zero-3w\0"), hats, topology(True))[0]
+        self.assertEqual(orange["pwm_pin_id"], "orangepi-zero3w-pin21-pwm0-pe3")
+        self.assertEqual(orange["tach_mapping"]["gpio_offset"], 128)
+        self.assertEqual(radxa["pwm_pin_id"], "radxa-zero3w-pin21-pwm12-m1")
+        self.assertEqual(orange["signals"]["supply"]["volts"], 3.3)
+        text = json.dumps(hats)
+        self.assertNotIn("pwmchip", text)
+        self.assertNotIn("GPIO150", text)
+
+    def test_unknown_c1_duplicate_interface_spoofed_board_and_custom_wiring_rejected(self):
+        hats, detected = catalog.hat_catalog(ROOT / "profiles/hats"), self.detect()
+        cases = []
+        bad = topology(); bad["board_id"] = "radxa-zero3w"; cases.append(bad)
+        bad = topology(); bad["hats"][0]["profile_id"] = "elec-rpi-robot-hat-c1"; cases.append(bad)
+        bad = topology(); bad["bindings"].append(copy.deepcopy(bad["bindings"][0])); cases.append(bad)
+        bad = topology(); bad["hats"][0]["upstream"]["wiring"] = "custom"; cases.append(bad)
+        for bad in cases:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                catalog.resolve_topology(detected, hats, bad)
+
+    def test_all_d1_connectors_follow_schematic_not_raspberry_gpio_numbers(self):
+        profile = catalog.hat_catalog(ROOT / "profiles/hats")[0]
+        self.assertEqual(set(profile["connectors"]), {"J5", "J6", "J7", "J8"})
+        expected = {"J5": ("sda", 3, "scl", 5), "J6": ("io1", 7, "io2", 29),
+                    "J7": ("tach", 24, "pwm", 21), "J8": ("io1", 19, "io2", 23)}
+        for key, (first, pin3, second, pin4) in expected.items():
+            with self.subTest(connector=key):
+                signals = profile["connectors"][key]["signals"]
+                self.assertEqual(signals["ground"], {"connector_pin": 1})
+                self.assertEqual(signals["supply"], {"connector_pin": 2, "volts": 3.3})
+                self.assertEqual(signals[first], {"connector_pin": 3, "header_pin": pin3})
+                self.assertEqual(signals[second], {"connector_pin": 4, "header_pin": pin4})
+        self.assertIn("R16/R17", profile["connectors"]["J6"]["electrical"])
+
+    def test_non_pwm_ports_reject_fan_and_unimplemented_executor(self):
+        hats, detected = catalog.hat_catalog(ROOT / "profiles/hats"), self.detect()
+        for key, usage in (("J5", "i2c"), ("J6", "gpio-pair"), ("J8", "gpio-pair")):
+            with self.subTest(connector=key):
+                bad = topology(); bad["bindings"][0]["connector"] = key
+                with self.assertRaisesRegex(ValueError, key + " 不支持"):
+                    catalog.resolve_topology(detected, hats, bad)
+                bad["bindings"][0]["usage"] = usage
+                with self.assertRaisesRegex(ValueError, "执行器尚未实现"):
+                    catalog.resolve_topology(detected, hats, bad)
+
+    def test_connector_schema_rejects_wrong_pin_supply_and_resource_numbers(self):
+        import jsonschema
+        schema = json.loads((ROOT.parent / "zelux-protocol/schemas/hat-profile.schema.json").read_text("utf-8"))
+        profile = catalog.hat_catalog(ROOT / "profiles/hats")[0]
+        legacy = copy.deepcopy(profile)
+        legacy["version"] = 1
+        legacy["connectors"] = {"J7": legacy["connectors"]["J7"]}
+        jsonschema.validate(legacy, schema)
+        legacy["version"] = 2
+        with self.assertRaises(jsonschema.ValidationError):
+            jsonschema.validate(legacy, schema)
+        for key in ("J5", "J6", "J7", "J8"):
+            for mutation in ("supply", "pin", "linux"):
+                with self.subTest(connector=key, mutation=mutation):
+                    bad = copy.deepcopy(profile)
+                    port = bad["connectors"][key]
+                    if mutation == "supply":
+                        port["signals"]["supply"]["volts"] = 5
+                    elif mutation == "pin":
+                        next(s for s in port["signals"].values() if "header_pin" in s)["header_pin"] = 40
+                    else:
+                        port["pwmchip"] = 0
+                    with self.assertRaises(jsonschema.ValidationError):
+                        jsonschema.validate(bad, schema)
+
+    def test_client_schema_matches_resolver(self):
+        import jsonschema
+        schema = json.loads((ROOT.parent / "zelux-protocol/schemas/hardware-topology.schema.json").read_text("utf-8"))
+        jsonschema.Draft202012Validator.check_schema(schema)
+        jsonschema.validate(topology(), schema)
+        hat_schema = json.loads((ROOT.parent / "zelux-protocol/schemas/hat-profile.schema.json").read_text("utf-8"))
+        jsonschema.Draft202012Validator.check_schema(hat_schema)
+        for profile in catalog.hat_catalog(ROOT / "profiles/hats"):
+            jsonschema.validate(profile, hat_schema)
+        bad = topology(); bad["board_id"] = "orangepi-zero3w"
+        with self.assertRaises(jsonschema.ValidationError):
+            jsonschema.validate(bad, schema)
+        api = json.loads((ROOT.parent / "zelux-protocol/schemas/hardware-api.schema.json").read_text("utf-8"))
+        try:
+            from referencing import Registry, Resource
+        except ImportError:
+            # Older distro jsonschema still supports Draft202012; resolve locally, never fetch URLs.
+            resolver = jsonschema.RefResolver.from_schema(api, store={schema["$id"]: schema})
+            validator = jsonschema.Draft202012Validator(api, resolver=resolver)
+        else:
+            registry = Registry().with_resource(schema["$id"], Resource.from_contents(schema))
+            validator = jsonschema.Draft202012Validator(api, registry=registry)
+        validator.validate({"module": "hardware", "op": "preview", "request": {"topology": topology()}})
+        with self.assertRaises(jsonschema.ValidationError):
+            validator.validate({"module": "hardware", "op": "preview", "request": {"topology": bad}})
+
+    def test_installer_live_detection_cannot_be_overridden(self):
+        spec = importlib.util.spec_from_file_location("board_install_test", ROOT / "overlay/usr/local/lib/zelux/board_profile.py")
+        board = importlib.util.module_from_spec(spec); spec.loader.exec_module(board)
+        self.detect()
+        (self.root / "proc/cmdline").write_text("console=tty1")
+        self.assertEqual(board.resolve(self.profiles, self.root, check_identity=True)["id"], "orangepi-zero3w")
+        with self.assertRaisesRegex(ValueError, "assertion"):
+            board.resolve(self.profiles, self.root, "radxa-zero3w", check_identity=True)
+        self.detect(b"unknown,board\0")
+        with self.assertRaises(ValueError):
+            board.resolve(self.profiles, self.root, "generic-linux", servo_port="/dev/ttyUSB0", check_identity=True)
+
+    def test_fg_enabled_pinctrl_conflict_is_rejected_without_export(self):
+        group = self.tree / "pinctrl/spi-pins"
+        group.mkdir(parents=True)
+        (group / "pins").write_bytes(b"PE0\0")
+        (group / "phandle").write_bytes(b"\0\0\0\x01")
+        consumer = self.tree / "spi"
+        consumer.mkdir()
+        (consumer / "pinctrl-0").write_bytes(b"\0\0\0\x01")
+        with self.assertRaisesRegex(ValueError, "占用"):
+            catalog.assert_gpio_mux_free({"soc_pin": "PE0"}, self.root)
+        (consumer / "status").write_bytes(b"disabled\0")
+        catalog.assert_gpio_mux_free({"soc_pin": "PE0"}, self.root)

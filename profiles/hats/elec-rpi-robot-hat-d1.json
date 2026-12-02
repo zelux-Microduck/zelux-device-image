@@ -1,0 +1,52 @@
+{
+  "schema": "zelux.hat-profile/v1",
+  "id": "elec-rpi-robot-hat-d1",
+  "brand": "elec_RPI_Robot_HAT",
+  "model": "D1",
+  "hardware_revision": "D1",
+  "version": 2,
+  "evidence": "D1 working schematic KiCad netlist; see docs/orangepi-zero3w-hat.md. Confirm actual PCB revision.",
+  "upstream": {"reference": "J4", "header": "main-40pin", "pins": 40},
+  "connectors": {
+    "J5": {
+      "usage": ["i2c"],
+      "signals": {
+        "ground": {"connector_pin": 1},
+        "supply": {"connector_pin": 2, "volts": 3.3},
+        "sda": {"connector_pin": 3, "header_pin": 3},
+        "scl": {"connector_pin": 4, "header_pin": 5}
+      },
+      "electrical": "J5.2 为 3.3V；SDA/SCL 与板载 IMU U12、音频 U2 共用总线，须核验地址及上拉，不可作为 PWM 风扇口。"
+    },
+    "J6": {
+      "usage": ["gpio-pair"],
+      "signals": {
+        "ground": {"connector_pin": 1},
+        "supply": {"connector_pin": 2, "volts": 3.3},
+        "io1": {"connector_pin": 3, "header_pin": 7},
+        "io2": {"connector_pin": 4, "header_pin": 29}
+      },
+      "electrical": "仅适用于原理图默认焊接：R18/R19=0Ω，R16/R17 不装，R20/R21=10k 上拉至 3.3V。若改装 R16/R17，接口将通向 J4.27/28 的 ID 总线，必须另建硬件版本，禁止沿用默认映射。J6.2 为 3.3V。"
+    },
+    "J7": {
+      "usage": ["fan-pwm-with-optional-tach"],
+      "signals": {
+        "ground": {"connector_pin": 1},
+        "supply": {"connector_pin": 2, "volts": 3.3},
+        "tach": {"connector_pin": 3, "header_pin": 24},
+        "pwm": {"connector_pin": 4, "header_pin": 21}
+      },
+      "electrical": "J7 是扩展口，J7.2 为 3.3V 而非 5V；须确认风扇供电、转接电路、逻辑电平及 FG 上拉。极性不得推测。"
+    },
+    "J8": {
+      "usage": ["gpio-pair"],
+      "signals": {
+        "ground": {"connector_pin": 1},
+        "supply": {"connector_pin": 2, "volts": 3.3},
+        "io1": {"connector_pin": 3, "header_pin": 19},
+        "io2": {"connector_pin": 4, "header_pin": 23}
+      },
+      "electrical": "J8.2 为 3.3V；两根信号分别经 R38/R39=10k 上拉至 3.3V。须核验主控复用和占用，不因引脚名 IO_10/IO_11 推定 Linux GPIO、SPI 或 PWM 能力。"
+    }
+  }
+}
