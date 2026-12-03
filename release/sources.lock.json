@@ -8,7 +8,7 @@
     "device-agent": "18258a4437ce73f83229c7dc8ec3dfb250de4085",
     "device-drivers": "a703c18a5e3db9fc25ca793840ae51acefc22b33",
     "fan": "036bca8c168a71fc885409ccd21c97058e55aea8",
-    "robotd": "9a469bffd5b7dd6a6e691a8d55b84deac8943dd8",
+    "robotd": "2fec19f743668ad810062e507543136e66f2bc04",
     "policies": "66c1a0a7eaa9513ddb82c1f1cb1b5c6b1ba3c683"
   },
   "onnxruntime": {
