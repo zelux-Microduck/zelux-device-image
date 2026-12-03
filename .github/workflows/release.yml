@@ -25,7 +25,7 @@ jobs:
           python-version: '3.13'
       - name: Require successful CI for every pinned component commit
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.ZELUX_CI_READ_TOKEN || github.token }}
         run: python tools/check_component_ci.py --output components/ci-evidence.json
       - uses: actions/upload-artifact@v4
         if: always()
@@ -118,7 +118,7 @@ jobs:
           path: artifacts
       - name: Create a draft for explicit hardware-acceptance review
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.ZELUX_CI_READ_TOKEN || github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |

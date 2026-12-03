@@ -55,8 +55,9 @@ Drivers、Protocol 和 robotd 保留自身检查，robotd 已有的独立发行�
 再把 image 的 `release/sources.lock.json` 更新为实际通过的提交，提交 image 后运行候选构建。
 不要在依赖改动尚未推送时填造 SHA，也不要为绕过门禁关闭检查。
 robotd 的纯文档提交若没有自动 CI，可对该提交所在分支手动运行 `ci` 后再锁定。
-依赖仓库需允许构建身份读取源码和 Actions 结果；若仓库私有，维护者须配置具有这些
-跨仓库只读权限的凭据，默认 token 不足时会明确失败，不会跳过门禁。
+若依赖仓库为私有，image 仓库需配置 Actions secret `ZELUX_CI_READ_TOKEN`：fine-grained
+凭据应覆盖所有依赖仓库并至少拥有 Actions: read；私有仓库还需 Contents: read。公开仓库
+可使用默认 `GITHUB_TOKEN`。凭据不足会明确失败，不会跳过门禁。
 
 Agent 独立 CI 的两个 companion checkout 也使用完整 SHA；升级 Drivers/Fan 时一并更新
 其工作流中的测试基线。image 的最终装配仍以自己的 sources lock 为唯一版本来源。
