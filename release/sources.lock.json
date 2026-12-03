@@ -5,10 +5,10 @@
   "sources": {
     "protocol": "764df3f266ea416d2631d937f8b83f23288b7df3",
     "studio": "25c8b3d927d0467b3f9f11250d316984f4f3343d",
-    "device-agent": "cfb890c98acebdc2e57341d5857374bfd5a792c4",
+    "device-agent": "4fa6d802800bd82c1914c347fb12a80bc062879a",
     "device-drivers": "a703c18a5e3db9fc25ca793840ae51acefc22b33",
-    "fan": "584b63d7e27ea6534d171b85a92918d432a7e2ac",
-    "robotd": "e3a02e747ba15d1f27b972ad1217d4bc9c396eae",
+    "fan": "8ad04a241f8ddae3841fe8ebabad9f54e0b1ee0f",
+    "robotd": "f2bd4e648f07e2be4dd02ebcee25f23286e8c571",
     "policies": "66c1a0a7eaa9513ddb82c1f1cb1b5c6b1ba3c683"
   },
   "onnxruntime": {
