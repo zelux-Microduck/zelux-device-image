@@ -35,13 +35,13 @@ class OfflinePackageTests(unittest.TestCase):
             (component_root / 'components.lock.yaml').write_text(
                 'robotd: 1.2.3\nrobotd_manifest_sha256: ' + robot_sha + '\n')
             subprocess.run(
-                [BASH, str(ROOT / "install.sh"), "--pack"],
+                [BASH, str(ROOT / "install.sh"), "--pack-dev"],
                 cwd=tmp,
                 check=True,
                 capture_output=True,
                 env=env,
             )
-            archive = Path(tmp) / f"{package_name}-arm64.tar.gz"
+            archive = Path(tmp) / f"{package_name}-dev-arm64.tar.gz"
             self.assertTrue(archive.is_file(), "pack command did not produce the archive")
             with tarfile.open(archive, "r:gz") as bundle:
                 names = set(bundle.getnames())

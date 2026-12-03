@@ -1,0 +1,127 @@
+name: Full device installation package
+on:
+  push:
+    tags: ['image-v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: full-image-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Require successful CI for every pinned component commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python tools/check_component_ci.py --output components/ci-evidence.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: component-ci-evidence
+          path: components/ci-evidence.json
+          if-no-files-found: warn
+      - uses: dtolnay/rust-toolchain@1.100.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install build and validation dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libudev-dev libssl-dev device-tree-compiler rsync binutils
+          python -m pip install onnx==1.20.0 onnxruntime==1.23.2 numpy==2.3.5 jsonschema==4.23.0
+          python -m pip install --only-binary=:all: -r release/requirements-runtime.lock
+          python -m pip install pytest==8.4.2 pytest-asyncio==1.2.0
+      - name: Validate release tag and source lock
+        env:
+          RELEASE_REF: ${{ github.ref }}
+        run: |
+          python -c "import sys; sys.path.insert(0, 'tools'); from pathlib import Path; from full_release import read_sources; read_sources(Path('release/sources.lock.json'))"
+          if [[ "$RELEASE_REF" == refs/tags/* ]]; then
+            test "${RELEASE_REF#refs/tags/image-v}" = "$(tr -d '[:space:]' < VERSION)"
+          fi
+      - name: Run packaging regressions
+        run: |
+          python -c "import sys; sys.path.insert(0, 'tools'); from pathlib import Path; from full_release import read_sources, checkout_sources; checkout_sources(read_sources(Path('release/sources.lock.json')), Path('components/ci-sources'))"
+          ln -s "$PWD/components/ci-sources/zelux-protocol" ../zelux-protocol
+          python -m unittest discover -s tests -v
+          python -m pip install -e components/ci-sources/zelux-device-drivers
+          (
+            cd components/ci-sources/zelux-device-agent
+            export PYTHONPATH="$PWD/software"
+            for test in software/zeluxd/tests/test_*.py; do python -m pytest -q "$test"; done
+          )
+          (cd components/ci-sources/zelux-device-drivers && python -m pytest -q)
+          (cd components/ci-sources/zelux-fan && python -m unittest discover -s tests -v)
+          (cd components/ci-sources/zelux-policies && python tools/verify.py && python -m unittest discover -s tests -v)
+          (
+            cd components/ci-sources/zelux-protocol
+            python tools/validate.py --schemas
+            python tools/test_execution_schema.py
+          )
+          (
+            cd components/ci-sources/zelux-studio
+            find js -name '*.js' -print0 | xargs -0 -n1 node --check
+            for test in tools/test-*.mjs; do node --experimental-default-type=module "$test"; done
+          )
+      - name: Build binaries, validate all models, assemble wheels and seal package
+        run: python tools/full_release.py
+      - name: Include verified component CI evidence in release artifacts
+        run: cp components/ci-evidence.json components/release-build/artifacts/component-ci-evidence.json
+      - name: Smoke test in the supported Debian 13 userland
+        run: |
+          docker run --rm --platform linux/arm64 \
+            -v "$PWD/components/release-build/artifacts:/artifacts:ro" \
+            debian:trixie-slim sh -ec '
+              apt-get update
+              apt-get install -y --no-install-recommends python3 python3-venv python3-pip libudev1 libssl3t64 ca-certificates
+              mkdir /package
+              tar -xzf /artifacts/zelux-duck-*-arm64.tar.gz -C /package
+              cd /package/zelux-duck-*
+              python3 tools/full_release.py --verify-package .
+              python3 -m venv /tmp/runtime
+              /tmp/runtime/bin/pip install --no-index --find-links overlay/opt/zelux/wheels -r software/requirements.txt
+              PYTHONPATH=software /tmp/runtime/bin/python -c "import fastapi, uvicorn, cryptography, websockets; import zeluxd.app"
+              LD_LIBRARY_PATH="$PWD/robotd/lib" ORT_DYLIB_PATH="$PWD/robotd/lib/libonnxruntime.so" robotd/bin/robotd --help
+              python3 -c "import sys; from pathlib import Path; sys.dont_write_bytecode=True; sys.path.insert(0, \"tools\"); import policy_component as p; root=Path(\"/tmp/models\"); _, blobs=p.inspect(Path(\"policies/policy-bundle.tar.gz\")); [( (root/n).parent.mkdir(parents=True, exist_ok=True), (root/n).write_bytes(b)) for n,b in blobs.items()]; Path(\"/tmp/preflight.toml\").write_text(Path(\"robotd/config/robotd.toml\").read_text().replace(\"/opt/robot/policies/current\", str(root)))"
+              ORT_DYLIB_PATH="$PWD/robotd/lib/libonnxruntime.so" robotd/bin/policy-preflight /tmp/preflight.toml
+            '
+      - uses: actions/upload-artifact@v4
+        with:
+          name: complete-debian13-arm64-installation
+          path: components/release-build/artifacts/*
+          if-no-files-found: error
+          retention-days: 14
+
+  draft-release:
+    if: startsWith(github.ref, 'refs/tags/image-v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: complete-debian13-arm64-installation
+          path: artifacts
+      - name: Create a draft for explicit hardware-acceptance review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$RELEASE_TAG" artifacts/* --verify-tag --draft \
+            --title "ZELUX ${RELEASE_TAG#image-v} — Debian 13 ARM64 / HD1910" \
+            --notes '完整软件安装包：预编译 robotd/robotctl、运行库、Studio、Agent、驱动、五个配套模型与 Python wheels。需要 Debian 13 ARM64 / Python 3.13；首次安装可能联网安装基础系统包，无需用户编译。发布前需审核硬件验收；不会自动初始化或启用驾驶。GitHub 自动生成的 Source code 不是用户安装包。'

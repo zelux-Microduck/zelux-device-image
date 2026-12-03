@@ -44,6 +44,7 @@ readonly UNITS_ENABLED="zeluxd zelux-fand zelux-pwm-setupd zelux-robot-configd z
 MODE="install"          # install | pack | rollback
 DEV_MODE=0
 OFFLINE=0
+DEV_PACKAGE=0
 OFFLINE_PKG=""
 DO_DEPS=1
 DO_RESTART=1
@@ -118,6 +119,7 @@ while [ $# -gt 0 ]; do
             shift
             ;;
         --pack) MODE=pack; shift ;;
+        --pack-dev) MODE=pack; DEV_PACKAGE=1; shift ;;
         --list-boards) MODE=boards; shift ;;
         --prepare-board) MODE=prepare-board; shift ;;
         --servo-power-disconnected) PREPARE_POWER_ACK=1; shift ;;
@@ -204,6 +206,10 @@ resolve_src() {
 
 # ---------------------------------------------------------------- 打包（开发机用）
 do_pack() {
+    if [ "$DEV_PACKAGE" -eq 0 ]; then
+        [ -f "$COMPONENT_ROOT/full-release.json" ] || die "标准发行包必须包含模型、依赖和发布清单；维护者请运行 python3 tools/full_release.py（不完整开发包使用 --pack-dev）"
+        "${ZELUX_PYTHON:-python3}" "$SCRIPT_DIR/tools/full_release.py" --verify "$COMPONENT_ROOT"
+    fi
     "${ZELUX_PYTHON:-python3}" "$SCRIPT_DIR/tools/robotd_component.py" verify --source "$COMPONENT_ROOT/robotd" --lock "$COMPONENT_ROOT/components.lock.yaml"
     "${ZELUX_PYTHON:-python3}" "$SCRIPT_DIR/tools/policy_component.py" verify --source "$COMPONENT_ROOT/policies" --robotd "$COMPONENT_ROOT/robotd" --lock "$COMPONENT_ROOT/components.lock.yaml"
     [ -d "$SCRIPT_DIR/overlay" ] || die "--pack 要在镜像仓库里跑（找不到 overlay）"
@@ -220,6 +226,7 @@ do_pack() {
     mkdir -p "$stage/$name/tools" "$stage/$name/device-tree"
     cp "$SCRIPT_DIR/tools/robotd_component.py" "$stage/$name/tools/"
     cp "$SCRIPT_DIR/tools/policy_component.py" "$stage/$name/tools/"
+    cp "$SCRIPT_DIR/tools/full_release.py" "$stage/$name/tools/"
     cp "$SCRIPT_DIR/tools/collect-board-info.py" "$stage/$name/tools/"
     cp "$SCRIPT_DIR/tools/prepare-orangepi-uart.py" "$stage/$name/tools/"
     cp "$SCRIPT_DIR/tools/migrate-board-config.py" "$stage/$name/tools/"
@@ -233,6 +240,10 @@ do_pack() {
     fi
     install -m 0755 "$SCRIPT_DIR/tools/build-pwm-overlays.sh" "$stage/$name/tools/build-pwm-overlays.sh"
     cp -a "$SCRIPT_DIR/device-tree/overlays" "$stage/$name/device-tree/overlays"
+    if [ "$DEV_PACKAGE" -eq 0 ]; then
+        mkdir -p "$stage/$name/overlay/opt/zelux/wheels"
+        cp "$COMPONENT_ROOT/wheels/"*.whl "$stage/$name/overlay/opt/zelux/wheels/"
+    fi
     # Normalize Linux boot executables in the artifact, leaving the source checkout untouched.
     for script in "$stage/$name/overlay/usr/local/bin/"* "$stage/$name/overlay/usr/local/sbin/"*; do
         [ ! -f "$script" ] || sed -i 's/\r$//' "$script"
@@ -246,7 +257,14 @@ do_pack() {
     printf '%s\n' "$VERSION" > "$stage/$name/VERSION"
     cp "$SCRIPT_DIR/install.sh" "$stage/$name/install.sh" 2>/dev/null || true
     chmod 755 "$stage/$name/install.sh" 2>/dev/null || true
+    if [ "$DEV_PACKAGE" -eq 0 ]; then
+        "${ZELUX_PYTHON:-python3}" "$SCRIPT_DIR/tools/full_release.py" --seal-package "$stage/$name" \
+            --provenance "$COMPONENT_ROOT/full-release.json"
+    else
+        printf 'Developer package: not a complete end-user release.\n' > "$stage/$name/DEVELOPMENT-PACKAGE.txt"
+    fi
     out="$PWD/${name}-arm64.tar.gz"
+    [ "$DEV_PACKAGE" -eq 0 ] || out="$PWD/${name}-dev-arm64.tar.gz"
     tar -C "$stage" -czf "$out" "$name" || die "打包失败"
     ( cd "$(dirname "$out")" && sha256sum "$(basename "$out")" > "$(basename "$out").sha256" )
     case "$stage" in
@@ -255,6 +273,34 @@ do_pack() {
     log "打包完成：$out"
     log "校验：$(cat "$out.sha256")"
     log "现场用法：sudo ./install.sh --offline $out"
+}
+
+# Standard releases ship application wheels. OS packages are installed on demand,
+# never fetched in --offline or --dry-run mode, and never on an active robot.
+release_prerequisites() {
+    [ "$(uname -m)" = aarch64 ] || die "标准安装包仅支持 ARM64"
+    [ -r /etc/os-release ] || die "无法识别目标系统"
+    local os_id os_version
+    os_id="$(. /etc/os-release; printf '%s' "${ID:-}")"
+    os_version="$(. /etc/os-release; printf '%s' "${VERSION_ID:-}")"
+    [ "$os_id" = debian ] && [ "$os_version" = 13 ] || die "本标准包仅验收 Debian 13 / Armbian trixie；不会向其他系统强装依赖"
+    [ "$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')" = 3.13 ] || die "标准包需要系统 Python 3.13"
+    if systemctl is-active --quiet robotd.service; then
+        die "robotd 正在运行；请先安全停机，不会自动停止机器人来安装系统依赖"
+    fi
+    local missing=() package
+    for package in python3-venv python3-pip rsync binutils psmisc device-tree-compiler libudev1 libssl3t64 libstdc++6; do
+        if ! dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -qx 'install ok installed'; then
+            missing+=("$package")
+        fi
+    done
+    [ "${#missing[@]}" -gt 0 ] || return 0
+    if [ "$OFFLINE" -eq 1 ] || [ "$DRY_RUN" -eq 1 ]; then
+        die "缺少基础系统依赖：${missing[*]}。离线/预览不会联网安装；请先准备基础系统"
+    fi
+    confirm "安装基础系统依赖（需要联网，不编译源码）：${missing[*]}？" || die "已取消"
+    apt-get update
+    apt-get install -y --no-install-recommends "${missing[@]}"
 }
 
 # ---------------------------------------------------------------- 前置检查
@@ -691,6 +737,10 @@ main() {
     fi
 
     resolve_src
+    if [ -f "$SRC_ROOT/full-release.json" ]; then
+        python3 "$SRC_ROOT/tools/full_release.py" --verify-package "$SRC_ROOT"
+        release_prerequisites
+    fi
     check_preflight
     board_check
 
@@ -733,6 +783,7 @@ main() {
     backup_file /etc/systemd/system/robotd.service.d/20-zelux-runtime.conf
     backup_file /usr/local/bin/robotctl
     backup_file /etc/robot/robotd.toml
+    backup_file /opt/robot/policies/current
     backup_file /etc/zelux/board.json
     backup_file /etc/zelux/zelux.toml
     backup_file /etc/udev/rules.d/99-zelux.rules
@@ -744,6 +795,10 @@ main() {
         --robot-template "$robot_source/config/robotd.toml" >/dev/null
     python3 "$SCRIPT_DIR/tools/robotd_component.py" install --source "$robot_source" --root / --lock "$robot_lock"
     python3 "$SCRIPT_DIR/tools/policy_component.py" install --source "$policy_source" --robotd "$robot_source" --root / --lock "$robot_lock"
+    if [ -f "$SRC_ROOT/full-release.json" ]; then
+        python3 "$SCRIPT_DIR/tools/policy_component.py" install --source "$policy_source" --robotd "$robot_source" \
+            --root / --lock "$robot_lock" --seed-default
+    fi
     install_files
     apply_perms
     ensure_user
@@ -754,7 +809,11 @@ main() {
         if /usr/local/bin/zelux-deps --check >/dev/null 2>&1; then
             log "依赖已就绪"
         else
-            /usr/local/bin/zelux-deps || warn "依赖没装全（zeluxd 可能起不来；有网时重跑 sudo zelux-deps）"
+            if [ -f "$SRC_ROOT/full-release.json" ] || [ "$OFFLINE" -eq 1 ]; then
+                /usr/local/bin/zelux-deps --offline || die "安装包 Python 依赖安装失败，不能当作安装成功"
+            else
+                /usr/local/bin/zelux-deps || die "依赖安装失败，请修复后重新安装"
+            fi
         fi
     else
         log "--no-deps：跳过依赖安装"

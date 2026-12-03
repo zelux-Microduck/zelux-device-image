@@ -1,0 +1,19 @@
+{
+  "schema": "zelux.release-sources/v1",
+  "target": "debian13-arm64",
+  "robotd_version": "0.15.0+api46.20261203.r1",
+  "sources": {
+    "protocol": "764df3f266ea416d2631d937f8b83f23288b7df3",
+    "studio": "25c8b3d927d0467b3f9f11250d316984f4f3343d",
+    "device-agent": "cfb890c98acebdc2e57341d5857374bfd5a792c4",
+    "device-drivers": "a703c18a5e3db9fc25ca793840ae51acefc22b33",
+    "fan": "584b63d7e27ea6534d171b85a92918d432a7e2ac",
+    "robotd": "e3a02e747ba15d1f27b972ad1217d4bc9c396eae",
+    "policies": "66c1a0a7eaa9513ddb82c1f1cb1b5c6b1ba3c683"
+  },
+  "onnxruntime": {
+    "version": "1.23.2",
+    "url": "https://files.pythonhosted.org/packages/3f/d8/506eed9af03d86f8db4880a4c47cd0dffee973ef7e4f4cff9f1d4bcf7d22/onnxruntime-1.23.2-cp311-cp311-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl",
+    "sha256": "bbfd2fca76c855317568c1b36a885ddea2272c13cb0e395002c402f2360429a6"
+  }
+}

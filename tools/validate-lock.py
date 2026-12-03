@@ -25,6 +25,6 @@ if '--release' in sys.argv:
     if policy and policy.group(1) != 'none':
         if not re.fullmatch(r'\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?', policy.group(1)) or not policy_sha or not re.fullmatch(r'[0-9a-f]{64}', policy_sha.group(1)):
             raise SystemExit('policies 候选组件缺少版本或可信清单哈希')
-    elif policy_sha:
-        raise SystemExit('policies=none 时不能残留清单哈希')
+    else:
+        raise SystemExit('标准发行必须包含锁定的策略模型；policies=none 仅限开发环境')
 print(f"components lock {version} OK")

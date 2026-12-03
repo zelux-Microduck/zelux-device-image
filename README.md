@@ -1,5 +1,15 @@
 # ZELUX Device Image
 
+## 普通用户安装
+
+用户应下载本仓库 **Release 的完整 ARM64 安装包**，不需要克隆其他组件仓库或编译。
+GitHub 自动生成的 Source code 压缩包不是安装包。完整发行包含预编译 robotd/robotctl、
+运行库、Studio、Agent、驱动、配套模型和 Python wheels；发布流程、目标系统及安装步骤见
+[完整软件发行](docs/full-release.md)。若尚无经过验收的正式附件，不要把源码或开发包当作成品。
+
+以下装配/构建章节仅面向维护者。标准包缺少模型或运行依赖时拒绝生成；
+`--pack-dev` 才允许维护者生成明确标记的不完整开发包。
+
 当前跨仓库完成状态、未完成内容和恢复开发入口见 [项目阶段状态](docs/PROJECT_STATUS.md)。
 
 ZELUX 设备镜像、增量安装、首启服务和烧写工具。本仓库不再拥有 Studio、Agent
@@ -45,9 +55,9 @@ python tools/robotd_component.py assemble --source /artifacts/robotd --manifest-
 
 详见 [Robotd 集成指南](docs/robotd-integration.md)。
 
-HD1910 walk v2 r1 交付可直接生成上述组件格式；可选独立模型包的版本锁定、能力检查及仅候选安装见 [模型候选集成](docs/model-candidates.md)。模型加入镜像不等于选择或启用策略。
+旧 walk-only 开发候选的版本锁定、能力检查及仅候选安装见 [模型候选集成](docs/model-candidates.md)。标准发行则必须包含完整模型和首次安装的模型路径配置，详见[完整软件发行](docs/full-release.md)。安装模型不等于启用驾驶。
 
-当前锁定以 components.lock.yaml 为准：HD1910 v2 r1 ARM64 候选（API42、ONNX Runtime 1.23.2），尚非已验收的正式发布。默认打包/安装拒绝缺失或未锁定的 robotd，不生成不完整交付；更新源码后须重新装配二进制组件及 lock 副本。此前 [2026-11-23 合入交付](docs/servo-merge-delivery-20261123.md) 与 [2026-11-21 构建记录](docs/robotd-build-20261121.md) 是历史记录，不代替当前锁定。
+源码树 `components.lock.yaml` 是开发装配参考；正式发行以包内锁定清单和 `full-release.json` 为准。发布构建从 `release/sources.lock.json` 固定的提交生成 robotd 和完整模型组件，不使用源码树的 `policies: none` 作为正式交付。此前 [2026-11-23 合入交付](docs/servo-merge-delivery-20261123.md) 与 [2026-11-21 构建记录](docs/robotd-build-20261121.md) 是历史记录，不代替当前锁定。
 
 ## 镜像构建
 
@@ -68,8 +78,11 @@ sudo ./build-from-armbian.sh
 # 从当前仓库安装/升级（幂等，可以反复跑）
 sudo ./install.sh
 
-# 打离线包
+# 从完整装配生成用户安装包（维护者）
 ./install.sh --pack
+
+# 开发候选，不作为用户发行包
+./install.sh --pack-dev
 
 # 离线安装
 sudo ./install.sh --offline zelux-duck-<ver>-arm64.tar.gz

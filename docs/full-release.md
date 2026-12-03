@@ -1,0 +1,85 @@
+# 完整软件发行
+
+## 普通用户
+
+下载本仓库 Release 附件 `zelux-duck-<版本>-arm64.tar.gz` 和对应 `.sha256`。
+不要下载自动生成的 Source code 包，不需要克隆其他仓库、安装 Rust 或编译模型。
+
+本期产品范围是 **HD1910 / Feetech STS 机器人，Debian 13 ARM64 / 系统 Python 3.13**。
+支持的主控接线通过 Board 档案识别；这不是其他舵机或任意 Linux 发行版的兼容声明。
+软件包与可烧录 `.img` 不同，本期先交付前者。
+
+```bash
+sha256sum -c zelux-duck-<版本>-arm64.tar.gz.sha256
+tar -xzf zelux-duck-<版本>-arm64.tar.gz
+cd zelux-duck-<版本>
+sudo bash install.sh
+```
+
+首次安装若缺少 Python venv/pip、rsync、binutils、psmisc 或设备树编译工具，
+会列出清单并单独确认后通过系统包管理器安装。需要系统仓库网络，**不称为完全离线包**。
+应用 Python wheels 和全部模型随包交付，安装时不访问 PyPI、不在板上编译。
+基础系统依赖已经准备好时可使用 `--offline <安装包路径>`，该模式不联网补系统包。
+Orange Pi 第一次使用 UART0，仍须按[板卡初始化](board-initialization.md)断开舵机电源准备并重启。
+
+包内含 robotd、robotctl、policy-preflight、ONNX Runtime 及许可，Agent、Studio、Drivers、
+风扇服务、板卡/HAT 档案、行走/坐起/翻滚/拾取/左踢模型及模型说明。
+不能提供的右踢、独立站立、轮式模型不会以空文件伪装支持。
+
+全新安装的模板包含配套模型路径和 HD1910 执行配置，模型 `current` 只在不存在时建立。
+`policy.enabled=true` 表示允许加载网络，不代表驾驶使能；安装不会启动 robotd、发送
+robot.init、上力或启用策略执行。已有配置和模型选择不被覆盖；已有设备如仍引用旧的
+缺失模型，必须走显式迁移，升级包不会猜测或重写其标定和策略配置。
+
+## 发布者
+
+发布者负责构建，用户只负责安装。源代码和大体积产物分开：Git 保存代码与锁，
+Release 附件保存完整安装包。
+
+### 组件 CI 与集中发行
+
+七个依赖仓库都以 `.github/workflows/ci.yml` 执行组件检查，支持 push、PR 和手动运行。
+Fan 检查 fake-sysfs/socket/板卡映射；Policies 检查目录哈希、模型契约与五模型真实推理；
+Agent 覆盖全部测试文件，并安装锁定提交的 Drivers 和 Fan 执行跨层测试；
+Studio 执行全部 `tools/test-*.mjs`，而不只检查旧页面。
+Drivers、Protocol 和 robotd 保留自身检查，robotd 已有的独立发行机制不受本流程修改。
+本期不要求依赖先创建 Release，也不新增它们的独立发行；最终产品由 image 集中构建。
+
+完整包工作流首先调用 `tools/check_component_ci.py`，查询每个锁定 SHA 的 `ci.yml`。
+只接受原仓库 push 或手动运行的成功结果；不接受其他 SHA、fork/PR、缺失、跳过、失败、
+取消或尚未完成的结果，也不会退回较旧的绿色结果。GitHub 查询失败同样停止发布。
+`component-ci-evidence.json` 记录源提交和运行链接，随构建及发行附件保留；
+它证明组件检查结果，不代替 image 集成测试、ARM64 构建或实机验收。
+
+首次启用顺序：先提交并推送各依赖仓库的 CI 改动，等待这些提交的 CI 通过；
+再把 image 的 `release/sources.lock.json` 更新为实际通过的提交，提交 image 后运行候选构建。
+不要在依赖改动尚未推送时填造 SHA，也不要为绕过门禁关闭检查。
+robotd 的纯文档提交若没有自动 CI，可对该提交所在分支手动运行 `ci` 后再锁定。
+依赖仓库需允许构建身份读取源码和 Actions 结果；若仓库私有，维护者须配置具有这些
+跨仓库只读权限的凭据，默认 token 不足时会明确失败，不会跳过门禁。
+
+Agent 独立 CI 的两个 companion checkout 也使用完整 SHA；升级 Drivers/Fan 时一并更新
+其工作流中的测试基线。image 的最终装配仍以自己的 sources lock 为唯一版本来源。
+
+1. 更新 `release/sources.lock.json`：所有组件使用完整 Git SHA，不用分支头或 latest。
+2. 核对 `release/requirements-runtime.lock`、模型来源和许可证，更新 `VERSION` 及 image lock。
+3. 手动运行 Full device installation package 工作流生成候选，或在 Linux ARM64 构建机执行
+   `python3 tools/full_release.py`。工作目录默认 `components/release-build`，已有目录会拒绝覆盖。
+   本地维护者需提前安装 Rust 1.100.0、C 工具链/libudev/OpenSSL 开发包、Git、Python，
+   以及 onnx==1.20.0、onnxruntime==1.23.2、numpy==2.3.5；工作流会准备这些构建依赖。
+   image 已跟踪改动必须先提交，不能把脏工作树假报为 HEAD 的发行产物。
+4. 工作流从锁定提交编译 robotd，运行后端方向/映射测试，封装运行库，验证五个模型，
+   收集二进制 wheels，进行真实 C API 模型推理，并在 Debian 13 容器验证依赖与可执行程序。
+5. 缺少模型、能力不匹配、模型路径未覆盖、缺 wheels 或任何验证失败，停止，不上传发行包。
+6. 推送与 VERSION 相同的 `image-v<版本>` 标签触发构建并创建 **Draft Release**。
+   经过实机验收及发布审核后人工发布；代码测试不是硬件验收，不会自动升为 supported。
+
+`full-release.json` 记录组件提交、目标平台及包内逐文件 SHA256。安装前检查清单；
+外层 `.sha256` 应从可信 Release 获取，清单本身不是数字签名或来源认证。
+`components.lock.yaml` 记录本次真正交付的 runtime/model 清单哈希，源仓库的开发锁
+可以保持 `policies: none`，但标准发行不接受 none。
+
+`install.sh --pack` 只接受完整装配，开发者测试旧候选时使用 `--pack-dev`，产物名称
+包含 `-dev-` 且包内有 DEVELOPMENT-PACKAGE.txt，不能当作用户发行包。
+
+本次实现不自动执行推送标签、发布公开 Release、烧录或设备部署。

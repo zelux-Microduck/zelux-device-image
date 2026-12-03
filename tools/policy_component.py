@@ -7,6 +7,9 @@ import re
 import shutil
 import tarfile
 import tempfile
+import sys
+
+sys.dont_write_bytecode = True
 
 MANIFEST = 'policy-component.json'
 BUNDLE = 'policy-bundle.tar.gz'
@@ -45,7 +48,8 @@ def inspect(bundle):
     if (data.get('schema') != 'zelux.policy-trial-bundle/v1'
             or not re.fullmatch(r'\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?', data.get('version', ''))
             or data.get('motion_validated') is not False
-            or data.get('profile') != 'hd1910-walk-v2' or data.get('runtime_api_min') != 42):
+            or (data.get('profile'), data.get('runtime_api_min')) not in
+                [('hd1910-walk-v2', 42), ('hd1910-skills-v1', 44)]):
         raise ValueError('unsupported policy candidate contract')
     entries = data.get('files', {})
     if set(blobs) != set(entries) | {'bundle.json'}:
@@ -54,6 +58,8 @@ def inspect(bundle):
         if (entry.get('sha256') != hashlib.sha256(blobs[name]).hexdigest()
                 or entry.get('size') != len(blobs[name])):
             raise ValueError('policy archive hash/size mismatch: ' + name)
+    if data['profile'] == 'hd1910-skills-v1':
+        return inspect_skills(data, blobs)
     required = ['models/walk/policy.onnx', 'models/walk/deployment-execution.json',
                 'profiles/hd1910-walk-v2.json', 'NOTICE']
     if any(name not in blobs for name in required):
@@ -67,6 +73,34 @@ def inspect(bundle):
             or any(profile.get(k) != value or execution.get(k) != value
                    for k, value in [('action_scale', 1), ('head_lowpass', .5), ('legs_lowpass', .7)])):
         raise ValueError('policy execution contract mismatch')
+    return data, blobs
+
+
+def inspect_skills(data, blobs):
+    """Validate the full set, not just the presence of five ONNX filenames."""
+    skills = ['sitstand', 'roulade', 'ground_pick', 'kick_left']
+    if data.get('skills') != skills or not blobs.get('docs/NOTICE'):
+        raise ValueError('full skills bundle and model notices are required')
+    profile = json.loads(blobs.get('profiles/hd1910-skills-v1.json', b'{}'))
+    if profile.get('id') != data['profile'] or profile.get('runtime_api_min') != 44:
+        raise ValueError('skills profile capability mismatch')
+    for name in ['walk', *skills]:
+        prefix = 'models/' + name + '/'
+        model = blobs.get(prefix + 'policy.onnx')
+        manifest = json.loads(blobs.get(prefix + 'manifest.json', b'{}'))
+        contract = json.loads(blobs.get(prefix + 'deployment-contract.json', b'{}'))
+        sha = hashlib.sha256(model or b'').hexdigest()
+        if (not model or sha != profile.get('models', {}).get(name)
+                or sha != manifest.get('onnx_sha256')
+                or manifest.get('teacher_only') or contract.get('teacher_only')
+                or contract.get('input_dim') != 61 or contract.get('output_dim') != 14
+                or not contract.get('task') or contract.get('task') != manifest.get('task')):
+            raise ValueError('skills model contract/hash mismatch: ' + name)
+    execution = json.loads(blobs.get('models/walk/deployment-execution.json', b'{}'))
+    if (execution.get('model_sha256') != profile['models']['walk']
+            or any(execution.get(k) != v for k, v in
+                   [('action_scale', 1), ('head_lowpass', .5), ('legs_lowpass', .7)])):
+        raise ValueError('skills execution contract mismatch')
     return data, blobs
 
 
@@ -151,6 +185,23 @@ def install(source, root, lock, robotd):
     print('Policy candidate installed, NOT selected or enabled: ' + str(target))
 
 
+def seed_default(source, root, lock, robotd):
+    """Only seed an empty factory installation; never switch an existing model set."""
+    meta = verified(source, lock, robotd)
+    if meta is None or meta['profile'] != 'hd1910-skills-v1':
+        raise ValueError('standard installation requires the full skills component')
+    base = root / 'opt/robot/policies'
+    current = base / 'current'
+    if current.exists() or current.is_symlink():
+        return False
+    # install() validates the parent chain and refuses links before writing anything.
+    install(source, root, lock, robotd)
+    name = meta['version'] + '-' + meta['profile'] + '-' + meta['archive_sha256'][:12]
+    # Exclusive symlink creation: do not overwrite a model selected concurrently.
+    current.symlink_to('candidates/' + name, target_is_directory=True)
+    return True
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('op', choices=['assemble', 'verify', 'install'])
@@ -160,6 +211,7 @@ def main():
     parser.add_argument('--output', type=Path)
     parser.add_argument('--robotd', type=Path)
     parser.add_argument('--root', type=Path)
+    parser.add_argument('--seed-default', action='store_true')
     args = parser.parse_args()
     if args.op == 'assemble':
         if not args.sha256 or not args.output:
@@ -172,6 +224,8 @@ def main():
             if not args.root:
                 parser.error('install requires --root')
             install(args.source, args.root, args.lock, args.robotd)
+            if args.seed_default:
+                seed_default(args.source, args.root, args.lock, args.robotd)
         else:
             verified(args.source, args.lock, args.robotd)
 
