@@ -56,6 +56,8 @@ jobs:
         run: |
           python -c "import sys; sys.path.insert(0, 'tools'); from pathlib import Path; from full_release import read_sources, checkout_sources; checkout_sources(read_sources(Path('release/sources.lock.json')), Path('components/ci-sources'))"
           ln -s "$PWD/components/ci-sources/zelux-protocol" ../zelux-protocol
+          # Expose this checkout as a sibling expected by Agent cross-layer tests.
+          ln -s "$PWD" components/ci-sources/zelux-device-image
           python -m unittest discover -s tests -v
           python -m pip install -e components/ci-sources/zelux-device-drivers
           (
