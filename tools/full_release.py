@@ -105,7 +105,7 @@ def policy_template(text, model_root='/opt/robot/policies/current'):
     values = {'profile': 'hd1910-skills-v1', 'enabled': True, 'mode': 'walk',
               'walk': model_root + '/models/walk/policy.onnx', 'stand': 'none', 'kick_right': 'none',
               'action_scale': 1.0, 'head_lowpass': .5, 'legs_lowpass': .7, 'gain': 200,
-              'voltage_adapt': False, 'ground_pick_period': 4.0, 'ground_pick_end_phase': .7,
+              'voltage_adapt': False, 'ground_pick_period': 4.0,
               'ground_pick_action_scale': 1.0, 'ground_pick_gain_ratio': 1.0}
     values.update({name: model_root + '/models/' + name + '/policy.onnx' for name in SKILLS})
     block = '[policy]\n' + ''.join(f'{key} = {json.dumps(value)}\n' for key, value in values.items())

@@ -117,6 +117,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(config['bus']['protocol'], 'feetech-sts')
         self.assertFalse(config['safety']['limp_fall'])
         self.assertEqual(config['policy']['profile'], 'hd1910-skills-v1')
+        self.assertNotIn('ground_pick_end_phase', config['policy'])
         for name in ['walk', *release.SKILLS]:
             self.assertEqual(config['policy'][name], '/opt/robot/policies/current/models/' + name + '/policy.onnx')
         self.assertEqual(config['policy']['stand'], 'none')
