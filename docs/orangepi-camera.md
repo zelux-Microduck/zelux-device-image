@@ -64,12 +64,62 @@ Missing ISP support is an error, not a claim of a working camera. No vendor
 binary is redistributed by this implementation.
 
 Real frames have been captured, including under the non-root `zelux` account.
-However, the OS ISP library reports missing IMX219 tuning and falls back to
-OV13850 tuning: the image has a strong pink cast. Color/tuning acceptance is
-**not complete**. Do not hide this with an arbitrary software color filter.
-Only basic snapshots/low-rate preview are being brought up, not calibrated vision.
+The stock OS ISP library lacks IMX219 tuning and falls back to OV13850, producing
+a strong pink cast. The isolated IMX219 runtime below corrects that profile
+selection; no arbitrary RGB/chroma filter is applied. Visual color acceptance
+is distinct from calibrated machine vision: no color chart or measured sensor
+calibration has been performed.
 
 Two earlier board disconnects are not yet explained. Split module load, input,
 format and frame tests subsequently succeeded; that does not establish the
 cause of the disconnects. Avoid broad `v4l2-ctl --all` during bring-up and collect
 kernel logs if another disconnect occurs.
+
+## IMX219 color correction (2026-12-04)
+
+`tools/build-imx219-isp.py` builds a camera-only ISP602 runtime from the public
+`radxa/allwinner-isp6xx` source at commit
+`516fd7443810e0807b289829dbae1ae5a62e0cb5`. It verifies the source archive's
+SHA256, uses upstream A733 IMX219 1080p tuning, and adjusts **only** that profile's
+lookup frame-interval field from 30 to 1. The vendor pipeline reports 1 for this
+lookup despite streaming near 30 fps. Without the adjustment the exact 1080p
+profile is missed. No sensor frame rate or servo/IMU configuration is changed.
+
+Build on ARM64 Linux with a C compiler, without root:
+
+```bash
+python3 tools/build-imx219-isp.py --output /tmp/zelux-imx219-isp
+python3 tools/build-imx219-isp.py --output /tmp/zelux-imx219-isp --build
+```
+
+The first invocation is preview-only. `--source-archive /path/to/source.tar.gz`
+supports offline builds with the same mandatory checksum verification. The tool
+refuses to overwrite an existing output directory. A build produces three
+libraries and `manifest.json`, not a system-wide package installation. Upstream
+licenses/redistribution terms still apply; vendor libraries are not checked into
+this repository.
+
+Test a candidate with a per-process `LD_LIBRARY_PATH` before enabling it. On the
+verified board, the ISP log must contain:
+
+```text
+find imx219_1920_1080_1_0 [imx219_1080p_isp_cfg] isp config
+```
+
+After actual image acceptance, install the files into a root-owned versioned
+directory under `/opt/zelux/camera/isp602/` and point its `current` symlink to that
+directory. The Drivers adapter validates `manifest.json` and all three library
+hashes before adding this directory to **only** the camera worker's library
+search path. Agent, FFmpeg and other services keep their normal libraries.
+Install Drivers with this support before enabling the runtime. Restart only
+`zeluxd`, after confirming the robot is relaxed and policy is disabled; do not
+restart robotd, run motion, replace `/usr/lib` files or edit boot overlays.
+
+To roll back, stop preview and restore the prior `current` link. If no prior
+runtime existed, unlink only `/opt/zelux/camera/isp602/current`; the stock OS
+library (and its known pink cast) will be used on the next capture. Versioned
+libraries can remain in place. Keep the pre-change driver backup separately.
+
+Three consecutive authenticated Studio preview captures succeeded after this
+change, with visibly improved wall/door colors. This does not establish accurate
+colorimetry, lens-shading correction for every module, or long-term stability.
