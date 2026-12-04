@@ -230,6 +230,11 @@ do_pack() {
     cp "$SCRIPT_DIR/tools/collect-board-info.py" "$stage/$name/tools/"
     cp "$SCRIPT_DIR/tools/prepare-orangepi-uart.py" "$stage/$name/tools/"
     cp "$SCRIPT_DIR/tools/migrate-board-config.py" "$stage/$name/tools/"
+    cp "$SCRIPT_DIR/tools/repair-policy-config.py" "$stage/$name/tools/"
+    mkdir -p "$stage/$name/docs"
+    for doc in full-release.md board-initialization.md release-notes-1.1.0.md DEPLOYMENT-GUIDE-1.1.0.md; do
+        cp "$SCRIPT_DIR/docs/$doc" "$stage/$name/docs/"
+    done
     mkdir -p "$stage/$name/profiles"
     cp -a "$SCRIPT_DIR/profiles/boards" "$stage/$name/profiles/boards"
     cp -a "$SCRIPT_DIR/profiles/hats" "$stage/$name/profiles/hats"

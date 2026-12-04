@@ -82,13 +82,35 @@ jobs:
         run: python tools/full_release.py
       - name: Include verified component CI evidence in release artifacts
         run: cp components/ci-evidence.json components/release-build/artifacts/component-ci-evidence.json
+      - name: Download hash-pinned published upgrade baselines
+        env:
+          GH_TOKEN: ${{ secrets.ZELUX_CI_READ_TOKEN || github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          mkdir -p components/upgrade-baselines/1.0.0
+          curl --fail --location --retry 4 --output components/upgrade-baselines/1.0.0.tar.gz \
+            https://github.com/zelux-Microduck/zelux-device-image/releases/download/image-v1.0.0/zelux-duck-1.0.0-arm64.tar.gz
+          echo 'f13d2d31099bb1c6ac9f634ad519f49b2be9dc68632d2eeaaa9068b4a3e88dc0  components/upgrade-baselines/1.0.0.tar.gz' | sha256sum -c -
+          tar -xzf components/upgrade-baselines/1.0.0.tar.gz -C components/upgrade-baselines/1.0.0
+          # During the explicitly requested 1.1.0 reissue, also check the original attachment.
+          # Future runs still require 1.0.0; they do not depend on a withdrawn asset ID.
+          original=$(gh api "repos/$GH_REPO/releases" --paginate --jq '.[] | select(.tag_name == "image-v1.1.0") | .assets[] | select(.name == "zelux-duck-1.1.0-arm64.tar.gz" and .digest == "sha256:cbb2ba57b355e79e9821aa2c548514aa1137576c49dc8f35aeb869b3028495eb") | .id')
+          if [ -n "$original" ]; then
+            mkdir -p components/upgrade-baselines/1.1.0-original
+            curl --fail --location --retry 4 -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/octet-stream' \
+              --output components/upgrade-baselines/1.1.0-original.tar.gz "https://api.github.com/repos/$GH_REPO/releases/assets/$original"
+            echo 'cbb2ba57b355e79e9821aa2c548514aa1137576c49dc8f35aeb869b3028495eb  components/upgrade-baselines/1.1.0-original.tar.gz' | sha256sum -c -
+            tar -xzf components/upgrade-baselines/1.1.0-original.tar.gz -C components/upgrade-baselines/1.1.0-original
+          fi
       - name: Smoke test in the supported Debian 13 userland
         run: |
           docker run --rm --platform linux/arm64 \
-            -v "$PWD/components/release-build/artifacts:/artifacts:ro" \
+            -v "$PWD/components/release-build/artifacts:/artifacts" \
+            -v "$PWD/components/upgrade-baselines:/baselines:ro" \
+            -v "$PWD/tools:/checks:ro" \
             debian:trixie-slim sh -ec '
               apt-get update
-              apt-get install -y --no-install-recommends python3 python3-venv python3-pip libudev1 libssl3t64 ca-certificates
+              apt-get install -y --no-install-recommends python3 python3-venv python3-pip libudev1 libssl3t64 ca-certificates binutils
               mkdir /package
               tar -xzf /artifacts/zelux-duck-*-arm64.tar.gz -C /package
               cd /package/zelux-duck-*
@@ -99,6 +121,9 @@ jobs:
               LD_LIBRARY_PATH="$PWD/robotd/lib" ORT_DYLIB_PATH="$PWD/robotd/lib/libonnxruntime.so" robotd/bin/robotd --help
               python3 -c "import sys; from pathlib import Path; sys.dont_write_bytecode=True; sys.path.insert(0, \"tools\"); import policy_component as p; root=Path(\"/tmp/models\"); _, blobs=p.inspect(Path(\"policies/policy-bundle.tar.gz\")); [( (root/n).parent.mkdir(parents=True, exist_ok=True), (root/n).write_bytes(b)) for n,b in blobs.items()]; Path(\"/tmp/preflight.toml\").write_text(Path(\"robotd/config/robotd.toml\").read_text().replace(\"/opt/robot/policies/current\", str(root)))"
               ORT_DYLIB_PATH="$PWD/robotd/lib/libonnxruntime.so" robotd/bin/policy-preflight /tmp/preflight.toml
+              set --
+              for previous in /baselines/*/zelux-duck-*; do set -- "$@" --previous "$previous"; done
+              python3 /checks/verify-package-upgrade.py "$@" --candidate "$PWD" --output /artifacts/upgrade-verification.json
             '
       - uses: actions/upload-artifact@v4
         with:
@@ -124,6 +149,12 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          gh release create "$RELEASE_TAG" artifacts/* --verify-tag --draft \
-            --title "ZELUX ${RELEASE_TAG#image-v} — Debian 13 ARM64 / HD1910" \
-            --notes '完整软件安装包：预编译 robotd/robotctl、运行库、Studio、Agent、驱动、五个配套模型与 Python wheels。需要 Debian 13 ARM64 / Python 3.13；首次安装可能联网安装基础系统包，无需用户编译。发布前需审核硬件验收；不会自动初始化或启用驾驶。GitHub 自动生成的 Source code 不是用户安装包。'
+          existing=$(gh api "repos/$GH_REPO/releases" --paginate --jq ".[] | select(.tag_name == \"$RELEASE_TAG\") | .id")
+          if [ -n "$existing" ]; then
+            test "$(gh api "repos/$GH_REPO/releases/$existing" --jq .draft)" = true || { echo 'Refusing to replace a public release; explicit withdrawal is required'; exit 1; }
+            gh release upload "$RELEASE_TAG" artifacts/* --clobber
+          else
+            gh release create "$RELEASE_TAG" artifacts/* --verify-tag --draft \
+              --title "ZELUX ${RELEASE_TAG#image-v} — Debian 13 ARM64 / HD1910" \
+              --notes '完整软件安装包：预编译 robotd/robotctl、运行库、Studio、Agent、驱动、五个配套模型与 Python wheels。需要 Debian 13 ARM64 / Python 3.13；首次安装可能联网安装基础系统包，无需用户编译。发布前需审核硬件验收；不会自动初始化或启用驾驶。GitHub 自动生成的 Source code 不是用户安装包。'
+          fi

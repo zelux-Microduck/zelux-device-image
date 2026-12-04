@@ -167,6 +167,43 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Linux ARM64'):
                 release.build(self.base / 'work', {})
 
+    @unittest.skipIf(os.name == 'nt', 'isolated upgrade roots use native Linux symlinks')
+    def test_upgrade_checker_preserves_installed_config_and_models(self):
+        import importlib.util
+        import shutil
+        spec = importlib.util.spec_from_file_location('upgrade_check', ROOT / 'tools/verify-package-upgrade.py')
+        upgrade = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(upgrade)
+        for relative in ['tools/repair-policy-config.py', 'docs/full-release.md', 'docs/board-initialization.md']:
+            path = self.components / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / relative, path)
+        provenance = self.base / 'provenance.json'
+        provenance.write_text(json.dumps(dict(schema='zelux.full-release/v1', target='debian13-arm64', version='1.0.0')))
+        release.seal_package(self.components, provenance)
+        previous = self.base / 'previous'
+        shutil.copytree(self.components, previous)
+        config = self.runtime / 'config/robotd.toml'
+        config.write_text(config.read_text() + '\n# fixed factory template\n')
+        meta = json.loads((self.runtime / robot.MANIFEST).read_text())
+        meta['files'] = robot.files(self.runtime)
+        (self.runtime / robot.MANIFEST).write_text(json.dumps(meta))
+        self.lock.write_text(self.lock.read_text().replace(robot.digest(previous / 'robotd' / robot.MANIFEST),
+                                                        robot.digest(self.runtime / robot.MANIFEST)))
+        release.seal_package(self.components, provenance)
+        with self.assertRaisesRegex(ValueError, 'reuse a robotd version'):
+            upgrade.verify_upgrade(previous, self.components)
+        meta['version'] = '1.2.4'
+        (self.runtime / robot.MANIFEST).write_text(json.dumps(meta))
+        self.lock.write_text('robotd: 1.2.4\nrobotd_manifest_sha256: ' + robot.digest(self.runtime / robot.MANIFEST) +
+                             '\npolicies: 0.1.0\npolicies_manifest_sha256: ' + policy.digest(self.components / 'policies' / policy.MANIFEST) + '\n')
+        release.seal_package(self.components, provenance)
+        with patch.object(robot, 'check_runtime'):
+            result = upgrade.verify_upgrade(previous, self.components)
+        self.assertTrue(result['repeat_install_passed'])
+        self.assertTrue(result['config_preserved'])
+        self.assertTrue(result['models_preserved'])
+
     def test_full_pack_round_trip_and_standard_pack_refuses_missing_provenance(self):
         from test_offline_package import BASH
         if not BASH:

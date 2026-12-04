@@ -1,7 +1,7 @@
 {
   "schema": "zelux.release-sources/v1",
   "target": "debian13-arm64",
-  "robotd_version": "0.15.0+api46.20261203.r1",
+  "robotd_version": "0.15.0+api46.20261204.r2",
   "sources": {
     "protocol": "764df3f266ea416d2631d937f8b83f23288b7df3",
     "studio": "7ff4c6eded96c0ca1afb4f89c0344884d924560f",

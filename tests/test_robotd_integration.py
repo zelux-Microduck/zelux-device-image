@@ -86,6 +86,24 @@ class RobotdTests(unittest.TestCase):
                 component.install(self.output, self.root / 'target', self.lock)
         self.assertFalse((self.root / 'target').exists())
 
+    def test_same_version_with_changed_template_is_rejected_before_current_switch(self):
+        component.assemble(self.source, self.sha, self.output, self.lock)
+        target = self.root / 'target'
+        installed = target / 'opt/robot/daemon/releases/1.2.3'
+        __import__('shutil').copytree(self.output, installed)
+        config = self.output / 'config/robotd.toml'
+        config.write_text(config.read_text() + '\n# corrected factory template\n')
+        meta = json.loads((self.output / component.MANIFEST).read_text())
+        meta['files'] = component.files(self.output)
+        (self.output / component.MANIFEST).write_text(json.dumps(meta))
+        self.lock.write_text('robotd: 1.2.3\nrobotd_manifest_sha256: ' +
+                             component.digest(self.output / component.MANIFEST) + '\n')
+        with patch.object(component.subprocess, 'run', return_value=SimpleNamespace(stdout='')):
+            with self.assertRaisesRegex(ValueError, 'different contents; publish a new version'):
+                component.install(self.output, target, self.lock)
+        self.assertFalse((target / 'opt/robot/daemon/current').exists())
+        self.assertNotIn('corrected factory template', (installed / 'config/robotd.toml').read_text())
+
     def test_all_delivery_entrypoints_and_pwm_manifest_root(self):
         for name in ('build-image.sh', 'build-from-armbian.sh', 'install.sh'):
             text = (ROOT / name).read_text('utf-8')
