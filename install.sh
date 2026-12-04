@@ -289,7 +289,7 @@ release_prerequisites() {
         die "robotd 正在运行；请先安全停机，不会自动停止机器人来安装系统依赖"
     fi
     local missing=() package
-    for package in python3-venv python3-pip rsync binutils psmisc device-tree-compiler libudev1 libssl3t64 libstdc++6; do
+    for package in python3-venv python3-pip rsync binutils psmisc device-tree-compiler libudev1 libssl3t64 libstdc++6 ffmpeg v4l-utils; do
         if ! dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -qx 'install ok installed'; then
             missing+=("$package")
         fi

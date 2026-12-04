@@ -1,0 +1,4 @@
+# Optional: verified IMX219 on Orange Pi Zero 3W / sun60iw2 vendor kernel.
+# Install only after sensor/board verification. No UART or device-tree edits.
+imx219
+vin_v4l2
