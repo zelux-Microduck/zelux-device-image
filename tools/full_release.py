@@ -270,9 +270,16 @@ def seal_package(root, provenance):
 
 def verify_package(root):
     data = json.loads((root / 'full-release.json').read_text('utf-8'))
-    if (data.get('schema') != 'zelux.full-release/v1' or data.get('target') != 'debian13-arm64'
-            or data.get('files') != inventory(root)):
+    if data.get('schema') != 'zelux.full-release/v1' or data.get('target') != 'debian13-arm64':
         raise ValueError('full installation package inventory/hash mismatch')
+    expected = data.get('files', {})
+    actual = inventory(root)
+    if expected != actual:
+        missing = sorted(set(expected) - set(actual))
+        extra = sorted(set(actual) - set(expected))
+        changed = sorted(name for name in set(actual) & set(expected) if actual[name] != expected[name])
+        raise ValueError(f'full installation package inventory/hash mismatch: '
+                         f'missing={missing[:10]}, extra={extra[:10]}, changed={changed[:10]}')
     verify_full(root)
     return data
 

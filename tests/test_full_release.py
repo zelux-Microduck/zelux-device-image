@@ -167,6 +167,11 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Linux ARM64'):
                 release.build(self.base / 'work', {})
 
+    def test_release_smoke_keeps_import_side_effects_outside_the_sealed_package(self):
+        workflow = (ROOT / '.github/workflows/release.yml').read_text('utf-8')
+        self.assertIn('-e PYTHONDONTWRITEBYTECODE=1', workflow)
+        self.assertIn('-e ZELUX_STATE=/tmp/zelux-smoke-state', workflow)
+
     @unittest.skipIf(os.name == 'nt', 'isolated upgrade roots use native Linux symlinks')
     def test_upgrade_checker_preserves_installed_config_and_models(self):
         import importlib.util

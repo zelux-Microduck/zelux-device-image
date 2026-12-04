@@ -106,6 +106,7 @@ jobs:
         run: |
           docker run --rm --platform linux/arm64 \
             -e PYTHONDONTWRITEBYTECODE=1 \
+            -e ZELUX_STATE=/tmp/zelux-smoke-state \
             -v "$PWD/components/release-build/artifacts:/artifacts" \
             -v "$PWD/components/upgrade-baselines:/baselines:ro" \
             -v "$PWD/tools:/checks:ro" \
