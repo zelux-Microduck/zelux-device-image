@@ -105,6 +105,7 @@ jobs:
       - name: Smoke test in the supported Debian 13 userland
         run: |
           docker run --rm --platform linux/arm64 \
+            -e PYTHONDONTWRITEBYTECODE=1 \
             -v "$PWD/components/release-build/artifacts:/artifacts" \
             -v "$PWD/components/upgrade-baselines:/baselines:ro" \
             -v "$PWD/tools:/checks:ro" \
