@@ -4,9 +4,9 @@
   "robotd_version": "0.15.0+api46.20261203.r1",
   "sources": {
     "protocol": "764df3f266ea416d2631d937f8b83f23288b7df3",
-    "studio": "25c8b3d927d0467b3f9f11250d316984f4f3343d",
-    "device-agent": "18258a4437ce73f83229c7dc8ec3dfb250de4085",
-    "device-drivers": "a703c18a5e3db9fc25ca793840ae51acefc22b33",
+    "studio": "7ff4c6eded96c0ca1afb4f89c0344884d924560f",
+    "device-agent": "74ecced986ce1b91e8890f8062e1a8f4eea43612",
+    "device-drivers": "5f607c32ed9274682cead8bb7c2e3638c68d0690",
     "fan": "036bca8c168a71fc885409ccd21c97058e55aea8",
     "robotd": "4b77500a3324fd7bde08d443487d1664587f800b",
     "policies": "66c1a0a7eaa9513ddb82c1f1cb1b5c6b1ba3c683"

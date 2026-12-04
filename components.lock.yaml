@@ -1,9 +1,9 @@
 schema: zelux.components-lock/v1
-image: 1.0.0
+image: 1.1.0
 protocol: 1.8.0
-studio: 1.4.0
-agent: 1.7.0
-drivers: 1.5.0
+studio: 1.5.0
+agent: 1.8.0
+drivers: 1.6.0
 # Independently cross-built robotd delivery; no robotd source is owned here.
 fan: 1.2.0
 robotd: 0.15.0+api46.20261202.r4

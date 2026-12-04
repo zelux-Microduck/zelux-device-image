@@ -2,7 +2,8 @@
 
 ## Scope
 
-The software camera path supports PNG snapshots and opt-in low-frame-rate preview.
+The software camera path supports PNG snapshots and opt-in continuous MJPEG preview
+on sunxi-vin (640x480, target 10 FPS; actual board performance not yet accepted).
 This is not a claim that a particular Armbian kernel supports IMX219 on CAM1.
 CSI requires a working sensor driver, board wiring/device tree, CSI receiver and
 ISP/media pipeline. A video node alone does not establish that these are working.
@@ -32,14 +33,33 @@ acceptance remain pending until board evidence and a captured image are availabl
 Deploy Drivers, Agent and Studio together; source changes do not update a previously
 published image package automatically. The driver rejects non-PNG output for PNG
 requests, excludes codec-only nodes, serializes capture and reaps timed-out children.
-Actual capture errors are shown in Studio. Successful preview uses one replaceable
-`camera-preview.png`, not photo history. Each client waits for a frame to finish,
-then waits one second before requesting another. Leaving the page, hiding the tab
-or encountering an error stops preview. This is not a high-frame-rate video stream.
+The authenticated `/api/camera/stream` endpoint keeps a single isolated VIN/ISP
+worker and a single-threaded FFmpeg JPEG encoder alive for the connection. It does
+not save preview frames to disk or photo history. The existing PNG preview endpoint
+remains available for older clients. Continuous preview currently requires sunxi-vin;
+other drivers can still take snapshots. Only one capture may own the camera at a
+time; snapshots and additional viewers receive a busy error during preview.
+Leaving the page, hiding the tab, losing the control connection or pressing stop
+disconnects the stream. The server terminates and reaps both child processes,
+with a bounded wait and forced-kill fallback. Preview never initializes robotd or
+enables a policy. The verified ISP runtime remains scoped to the capture worker.
+Response teardown is shielded from disconnect cancellation, including failure
+during HTTP send. Driver cleanup runs in its own task and retains the camera
+lock until child teardown finishes; stdout pipes are drained during reaping to
+avoid an exited subprocess waiting on a full pipe. A snapshot immediately after
+stop waits up to five seconds for camera ownership. Successful capability probes
+are cached; a failed probe never selects generic V4L2 capture as a fallback.
 
 First verify one image in Studio without enabling visual following or driving.
 Then test preview start/stop, leaving the page, and missing/unavailable camera errors.
 Camera testing does not require robotd initialization or policy enablement.
+Verify measured FPS/latency, CPU/temperature, a second viewer's busy response,
+snapshot after stopping, reconnect, and unchanged robot control-loop performance
+before claiming the 10 FPS target is achieved. This continuous-preview change has
+automated coverage but is not yet deployed or hardware-accepted.
+Repeat preview -> stop -> snapshot -> preview for at least ten cycles, including
+immediate clicks, tab hiding and navigation away. Confirm no orphaned camera
+worker/encoder remains after stop and preserve real board logs if any step fails.
 
 ## Verified board path (2026-12-04)
 
