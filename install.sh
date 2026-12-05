@@ -22,6 +22,7 @@
 #   sudo ./install.sh --image-firstboot    # explicitly authorize full image provisioning, not an upgrade
 #   sudo ./install.sh --servo-port /dev/ttyUSB0  # detected Board; verified custom UART
 #   sudo ./install.sh --board radxa-zero3w  # compatibility: assert detected identity, never override
+#   sudo ./install.sh --camera imx219-cam1  # opt-in Orange Pi CAM1 kernel module preparation
 #   ./install.sh --list-boards             # read-only, no root or components needed
 #   ./install.sh --prepare-board --dry-run # read-only board preparation preview
 #   sudo ./install.sh --prepare-board --servo-power-disconnected --reboot
@@ -55,6 +56,7 @@ BOARD="auto"
 BOARD_SERVO_PORT=""
 BOARD_I2C_BUS=""
 BOARD_ID=""
+CAMERA=""
 PREPARE_POWER_ACK=0
 PREPARE_REBOOT=0
 
@@ -132,6 +134,7 @@ while [ $# -gt 0 ]; do
         --dry-run) DRY_RUN=1; shift ;;
         --yes|-y) ASSUME_YES=1; shift ;;
         --board) need_val "$1" $#; BOARD="$2"; shift 2 ;;
+        --camera) need_val "$1" $#; CAMERA="$2"; shift 2 ;;
         --servo-port) need_val "$1" $#; BOARD_SERVO_PORT="$2"; shift 2 ;;
         --i2c-bus) need_val "$1" $#; BOARD_I2C_BUS="$2"; shift 2 ;;
         -h|--help) usage ;;
@@ -231,8 +234,9 @@ do_pack() {
     cp "$SCRIPT_DIR/tools/prepare-orangepi-uart.py" "$stage/$name/tools/"
     cp "$SCRIPT_DIR/tools/migrate-board-config.py" "$stage/$name/tools/"
     cp "$SCRIPT_DIR/tools/repair-policy-config.py" "$stage/$name/tools/"
+    cp "$SCRIPT_DIR/tools/prepare-camera.py" "$stage/$name/tools/"
     mkdir -p "$stage/$name/docs"
-    for doc in full-release.md board-initialization.md release-notes-1.1.0.md DEPLOYMENT-GUIDE-1.1.0.md; do
+    for doc in full-release.md board-initialization.md orangepi-camera.md release-notes-1.1.0.md DEPLOYMENT-GUIDE-1.1.0.md; do
         cp "$SCRIPT_DIR/docs/$doc" "$stage/$name/docs/"
     done
     mkdir -p "$stage/$name/profiles"
@@ -701,6 +705,7 @@ EOF
 
 # ---------------------------------------------------------------- 主流程
 main() {
+    [ -z "$CAMERA" ] || { [ "$CAMERA" = "imx219-cam1" ] && [ "$MODE" = "install" ]; } || die "--camera 仅支持安装时选择 imx219-cam1"
     if [ "$MODE" != "prepare-board" ] && { [ "$PREPARE_POWER_ACK" -eq 1 ] || [ "$PREPARE_REBOOT" -eq 1 ]; }; then
         die "--servo-power-disconnected / --reboot 只用于 --prepare-board，不会隐式重启普通安装"
     fi
@@ -748,6 +753,9 @@ main() {
     fi
     check_preflight
     board_check
+    if [ -n "$CAMERA" ]; then
+        python3 "$SRC_ROOT/tools/prepare-camera.py" --board "$BOARD_ID"
+    fi
 
     log "版本 $VERSION    源 $SRC_ROOT"
     if [ "$DRY_RUN" -eq 1 ]; then
@@ -755,6 +763,7 @@ main() {
         ( cd "$SRC_OVERLAY" && find . -type f -print ) | sed 's#^\./##' | sed 's#^#/#' >&2
         printf '/etc/systemd/system/{zeluxd,zelux-fand,zelux-firstboot,zelux-update}.service\n' >&2
         printf '/usr/local/sbin/zelux-board-init\n' >&2
+        [ -z "$CAMERA" ] || printf '/etc/modules-load.d/zelux-camera-imx219.conf（并加载 imx219、vin_v4l2）\n' >&2
         printf '%s/releases/%s/software/**\n' "$OPT_ROOT" "$VERSION" >&2
         printf '%s/current -> releases/%s\n' "$OPT_ROOT" "$VERSION" >&2
         printf '\n会重启：zelux-fand, zeluxd（--no-restart 可跳过）\n' >&2
@@ -805,6 +814,10 @@ main() {
             --root / --lock "$robot_lock" --seed-default
     fi
     install_files
+    if [ -n "$CAMERA" ]; then
+        backup_file /etc/modules-load.d/zelux-camera-imx219.conf
+        python3 "$SRC_ROOT/tools/prepare-camera.py" --board "$BOARD_ID" --apply
+    fi
     apply_perms
     ensure_user
     configure_network

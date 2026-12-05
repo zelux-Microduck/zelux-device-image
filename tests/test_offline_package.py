@@ -60,6 +60,8 @@ class OfflinePackageTests(unittest.TestCase):
             f"{package_name}/tools/prepare-orangepi-uart.py",
             f"{package_name}/tools/migrate-board-config.py",
             f"{package_name}/tools/repair-policy-config.py",
+            f"{package_name}/tools/prepare-camera.py",
+            f"{package_name}/docs/orangepi-camera.md",
             f"{package_name}/docs/full-release.md",
             f"{package_name}/docs/board-initialization.md",
             f"{package_name}/docs/DEPLOYMENT-GUIDE-1.1.0.md",

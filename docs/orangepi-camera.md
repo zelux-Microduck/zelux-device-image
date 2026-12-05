@@ -63,6 +63,28 @@ worker/encoder remains after stop and preserve real board logs if any step fails
 
 ## Verified board path (2026-12-04)
 
+### Opt-in installer preparation (source update 2026-12-05)
+
+On the verified Orange Pi Zero 3W / `6.6.98-vendor-sun60iw2` setup, use:
+
+```bash
+sudo bash install.sh --camera imx219-cam1
+```
+
+This option is in the updated installer source, **not in the already-published
+1.1.0 r2 archive**. Do not expect the old archive to recognize it; a future built
+package must include this change. Camera-less installations omit the option.
+The installer checks detected board identity, kernel and both installed modules
+before changes, backs up `/etc/modules-load.d/zelux-camera-imx219.conf`, then
+persists and loads `imx219` followed by `vin_v4l2`. Missing modules, a conflicting
+custom configuration, a failed load or absent `/dev/video0` fail installation
+rather than report success. Existing equivalent managed configuration is reusable.
+No DT/UART edits, motion commands or automatic reboots occur. Rollback restores
+the config but deliberately does not unload kernel modules. A video node is not
+frame acceptance: test real frames and reboot persistence separately.
+`--dry-run --camera imx219-cam1` probes module availability without loading or
+writing anything. Other kernels/boards need separate validation.
+
 On Armbian 26.11.3, kernel 6.6.98-vendor-sun60iw2, the installed device tree
 already selects IMX219 on I2C11. Loading `imx219`, then `vin_v4l2` discovers it
 and creates `/dev/video0`. No new overlay is needed; preserve the UART overlay.

@@ -1,8 +1,18 @@
-# ZELUX 1.1.0 预发布版部署指南
+# ZELUX 1.1.0 修订预发布版部署与升级指南
+
+更新日期：2026-12-04。本文可直接转发给部署人员；下载和安装命令在机器人主控的 SSH 终端执行。
 
 > 本文用于 1.1.0 修订包（robotd 组件版本 `0.15.0+api46.20261204.r2`）。早期 1.1.0 附件存在组件版本冲突及修复脚本漏打包，请在新目录重新下载安装包和校验文件，不要复用旧包。不要删除旧运行目录、改写清单或绕过冲突保护。
 
-本文用于指导安装完整软件包，以及从 1.0.0 预发布版升级。所有命令均在机器人主控的 SSH 终端执行，不是在 Windows PowerShell 执行。
+本文用于指导安装完整软件包，以及从 1.0.0 预发布版升级。不是在 Windows PowerShell 执行。
+
+## 本次修订与验证范围
+
+- 修复 robotd 同版本内容冲突，组件使用 `0.15.0+api46.20261204.r2`；包内补齐配置修复工具和部署说明。
+- 完整 ARM64 构建与 CI 已通过；实际打包产物的 **1.0.0 → 本修订版** 升级、重复安装、配置/模型保留及配置修复检查已通过。
+- 早期 1.1.0 → 本修订版的额外验证因旧产物下载超时未完成，不列为已通过路径。已经安装早期 1.1.0 的设备先备份并保留完整安装输出，不能保证该路径已经验收。
+- 软件检查不发送运动指令、不代替实机相机或动作验收。本修订不含尚在开发的 qingmu-b1 适配。
+- 早期包内发布说明有“覆盖早期 1.1.0”表述，验收结论以本节和实际 `upgrade-verification.json` 为准。
 
 ## 1. 适用范围与准备
 
@@ -16,7 +26,7 @@
 
 必须下载 Release 附件，不要用自动生成的 Source code 代替安装包。
 
-## 2. 已有 1.0.0：安全停止并备份
+## 2. 已有设备：安全停止并备份
 
 退出 Studio 驾驶、关闭摄像头预览，结束舵机调试并交还主程序。支撑好机器人，避免卸力后跌落：
 
@@ -41,16 +51,21 @@ sudo tar -czf "/var/backups/zelux-before-1.1.0-$(date +%Y%m%d-%H%M%S).tar.gz" /e
 ## 3. 下载并校验
 
 ```bash
-mkdir -p ~/zelux-update/1.1.0
-cd ~/zelux-update/1.1.0
+mkdir -p ~/zelux-update
+UPDATE_DIR=$(mktemp -d "$HOME/zelux-update/1.1.0-r2-XXXXXXXX")
+cd "$UPDATE_DIR"
+pwd
 
 wget https://github.com/zelux-Microduck/zelux-device-image/releases/download/image-v1.1.0/zelux-duck-1.1.0-arm64.tar.gz
 wget https://github.com/zelux-Microduck/zelux-device-image/releases/download/image-v1.1.0/zelux-duck-1.1.0-arm64.tar.gz.sha256
 
 sha256sum -c zelux-duck-1.1.0-arm64.tar.gz.sha256
+printf '%s  %s\n' '08d278dc12e0086a83e3e551f7664ca63bc67610b4fc7708577ef99456b55e5f' 'zelux-duck-1.1.0-arm64.tar.gz' | sha256sum -c -
 ```
 
-必须显示 `zelux-duck-1.1.0-arm64.tar.gz: OK` 才继续。下载或校验失败时不要安装。重复下载可能产生 `.1` 后缀，遇到这种情况可换空目录重新下载两个附件，避免混用文件。
+两次校验都必须显示 `zelux-duck-1.1.0-arm64.tar.gz: OK` 才继续。第一条核对附件配套校验文件，第二条核对本次修订固定摘要，避免把旧包与旧校验文件配对后误当新版。任一步失败都不要安装。
+
+记下 `pwd` 输出的目录，重连 SSH 后需要回到这里。每次执行上面的命令都会新建空目录，避免混用旧包和 `.1` 文件。旧包摘要为 `cbb2ba57b355e79e9821aa2c548514aa1137576c49dc8f35aeb869b3028495eb`，不能用于本次安装。
 
 ```bash
 tar -xzf zelux-duck-1.1.0-arm64.tar.gz
@@ -86,9 +101,7 @@ sudo zelux-board-init --verify
 
 确认 `status=verified`，验证结果 `ready_for_servo=true` 后继续；失败或等待重启时不能直接给舵机上电。
 
-```bash
-cd ~/zelux-update/1.1.0/zelux-duck-1.1.0
-```
+重连后，进入第 3 节记下的下载目录，再进入其中的 `zelux-duck-1.1.0` 子目录。不要直接复用旧版本的解压目录。
 
 准备命令不会自动继续安装。详细说明见 [板卡初始化自动化](board-initialization.md)。
 
@@ -127,11 +140,14 @@ sudo python3 tools/repair-policy-config.py --apply
 ```bash
 sudo systemctl status zeluxd.service zelux-fand.service --no-pager -l
 readlink -f /opt/zelux/current
+readlink -f /opt/robot/daemon/current
 ```
 
-确认服务正常、安装输出版本为 1.1.0。打开安装输出的网页地址，默认端口 8000；Windows 浏览器可按 Ctrl+F5 强制刷新，避免旧网页缓存。已有设备沿用原口令，新装默认口令为 `zelux`，登录后应修改。
+确认服务正常、安装输出版本为 1.1.0，robotd 当前链接应指向 `/opt/robot/daemon/releases/0.15.0+api46.20261204.r2`。如果仍是 `.20261203.r1`，先检查安装输出，不能仅凭网页版本判断已升级。打开安装输出的网页地址，默认端口 8000；Windows 浏览器可按 Ctrl+F5 强制刷新，避免旧网页缓存。已有设备沿用原口令，新装默认口令为 `zelux`，登录后应修改。
 
 保持 robotd 停止，不初始化、不驾驶，验证 IMX219：
+
+如果没有 `/dev/video0`，先按 [摄像头板级准备说明](orangepi-camera.md) 检查驱动模块。新版安装器源码已增加显式参数 `--camera imx219-cam1`，用于检查模块、加载驱动并配置开机加载；**当前已发布的 1.1.0 r2 安装包尚不包含这个新参数**，不要混淆源码更新和已发布附件。已有设备上手动配置并验证成功的开机加载文件无需重复修改。
 
 1. 开启预览，确认有画面。
 2. 关闭预览，点击“拍一张”，确认能拍照。
@@ -164,6 +180,8 @@ robotd 仍可能显示 `0.15.0`，不代表升级失败；1.1.0 是完整安装�
 | --- | --- |
 | 下载或校验失败 | 停止安装，在空目录重新下载两个附件并校验。 |
 | 安装提示 robotd 运行 | 先安全卸力并停止服务，再重试。 |
+| 同版本 robotd 内容冲突 | 确认使用本页固定 SHA256 对应的新包；不要删除旧运行目录、改清单或关闭校验。新包仍冲突时停止并保留完整输出。 |
+| 找不到 repair-policy-config.py | 确认当前目录为新包解压目录，且存在 `tools/repair-policy-config.py`；不要继续使用旧附件。 |
 | 网页仍像旧版 | 强制刷新，核对安装是否完成及当前软件路径。 |
 | 保存 IMU 报无效策略字段 | 按第 6 节预览并修复，不能靠覆盖配置解决。 |
 | IMU 不就绪 | 核对型号与数据源，不反复初始化或绕过检查。 |
@@ -189,6 +207,7 @@ sudo bash install.sh --rollback-last
 - [ ] 系统与硬件符合范围，供电稳定。
 - [ ] 升级前已安全停止、舵机断电、配置备份成功。
 - [ ] Release 附件 SHA256 校验 OK。
+- [ ] 固定摘要核对通过，robotd 当前链接为 `.20261204.r2`。
 - [ ] 新板 UART 验证通过，或原设备已完成相同验证。
 - [ ] 安装完成，已保存安装输出与备份位置。
 - [ ] 无效策略字段无需修复或已修复成功。
