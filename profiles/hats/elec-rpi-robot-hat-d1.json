@@ -4,9 +4,16 @@
   "brand": "elec_RPI_Robot_HAT",
   "model": "D1",
   "hardware_revision": "D1",
-  "version": 2,
+  "version": 3,
   "evidence": "D1 working schematic KiCad netlist; see docs/orangepi-zero3w-hat.md. Confirm actual PCB revision.",
   "upstream": {"reference": "J4", "header": "main-40pin", "pins": 40},
+  "speaker": {
+    "codec": "tlv320aic3104",
+    "amplifier": "pam8406d",
+    "output": "line",
+    "i2c": {"address": 24, "sda": 3, "scl": 5},
+    "i2s": {"bclk": 12, "wclk": 35, "host_out": 40, "host_in": 38}
+  },
   "connectors": {
     "J5": {
       "usage": ["i2c"],

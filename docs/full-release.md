@@ -18,9 +18,11 @@ cd zelux-duck-<版本>
 sudo bash install.sh
 ```
 
+**Orange Pi Zero 3W 搭配 D1 HAT**　使用 1.2.0 或更新的配套包时，将最后一行改为 `sudo bash install.sh --with-d1-audio`。此选项支持 Armbian 内核 `6.6.98-vendor-sun60iw2`。安装器使用随包提供的驱动源码和当前内核的 headers 编译音频模块，并启用配套设备树。重启后即可在 Studio 的 HAT 扩展板页面试音。[D1 扬声器安装与验证](hat-layer-implementation.md#d1-板载扬声器)
+
 首次安装若缺少 Python venv/pip、rsync、binutils、psmisc 或设备树编译工具，
 会列出清单并单独确认后通过系统包管理器安装。需要系统仓库网络，**不称为完全离线包**。
-应用 Python wheels 和全部模型随包交付，安装时不访问 PyPI、不在板上编译。
+应用 Python wheels 和全部模型随包交付，安装时不访问 PyPI。
 基础系统依赖已经准备好时可使用 `--offline <安装包路径>`，该模式不联网补系统包。
 Orange Pi 第一次使用 UART0，仍须按[板卡初始化](board-initialization.md)断开舵机电源准备并重启。
 

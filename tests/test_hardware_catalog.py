@@ -108,11 +108,18 @@ class HardwareCatalogTests(unittest.TestCase):
         profile = catalog.hat_catalog(ROOT / "profiles/hats")[0]
         legacy = copy.deepcopy(profile)
         legacy["version"] = 1
+        legacy.pop("speaker")
         legacy["connectors"] = {"J7": legacy["connectors"]["J7"]}
         jsonschema.validate(legacy, schema)
         legacy["version"] = 2
         with self.assertRaises(jsonschema.ValidationError):
             jsonschema.validate(legacy, schema)
+        legacy["connectors"] = profile["connectors"]
+        jsonschema.validate(legacy, schema)
+        bad_audio = copy.deepcopy(profile)
+        bad_audio["speaker"]["i2s"]["host_out"] = 38
+        with self.assertRaises(jsonschema.ValidationError):
+            jsonschema.validate(bad_audio, schema)
         for key in ("J5", "J6", "J7", "J8"):
             for mutation in ("supply", "pin", "linux"):
                 with self.subTest(connector=key, mutation=mutation):

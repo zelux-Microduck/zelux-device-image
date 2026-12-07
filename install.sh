@@ -26,6 +26,9 @@
 #   ./install.sh --list-boards             # read-only, no root or components needed
 #   ./install.sh --prepare-board --dry-run # read-only board preparation preview
 #   sudo ./install.sh --prepare-board --servo-power-disconnected --reboot
+#   sudo ./install.sh --with-d1-audio      # 安装 Studio，同时准备 Orange Pi Zero 3W + D1 扬声器
+#   sudo ./install.sh --prepare-audio      # 只准备 D1 音频，可加 --dry-run 预览
+#   sudo ./install.sh --rollback-audio     # 撤销音频安装器添加的启动配置与驱动
 #   sudo ./install.sh --rollback-last     # 手工回滚到上一次安装前的状态
 #
 # 幂等性：所有写操作都是"覆盖/链接"，重复跑结果一致；已存在的 auth.json 永不覆盖。
@@ -57,6 +60,7 @@ BOARD_SERVO_PORT=""
 BOARD_I2C_BUS=""
 BOARD_ID=""
 CAMERA=""
+WITH_D1_AUDIO=0
 PREPARE_POWER_ACK=0
 PREPARE_REBOOT=0
 
@@ -92,7 +96,7 @@ warn() { printf '\033[1;33m[install] !!\033[0m %s\n' "$*" >&2; }
 die()  { printf '\033[1;31m[install] xx\033[0m %s\n' "$*" >&2; exit 1; }
 step() { printf '\n\033[1;32m== %s\033[0m\n' "$*" >&2; }
 
-usage() { sed -n '2,30p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0; }
+usage() { sed -n '2,/^# 幂等性/{ /^# 幂等性/!p; }' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0; }
 
 cleanup() {
     local rc=$?
@@ -124,6 +128,9 @@ while [ $# -gt 0 ]; do
         --pack-dev) MODE=pack; DEV_PACKAGE=1; shift ;;
         --list-boards) MODE=boards; shift ;;
         --prepare-board) MODE=prepare-board; shift ;;
+        --prepare-audio) MODE=prepare-audio; shift ;;
+        --rollback-audio) MODE=rollback-audio; shift ;;
+        --with-d1-audio) WITH_D1_AUDIO=1; shift ;;
         --servo-power-disconnected) PREPARE_POWER_ACK=1; shift ;;
         --reboot) PREPARE_REBOOT=1; shift ;;
         --rollback-last) MODE=rollback; shift ;;
@@ -224,8 +231,7 @@ do_pack() {
     mkdir -p "$stage/$name"
     mkdir -p "$stage/$name/overlay"
     tar -C "$SCRIPT_DIR/overlay" --exclude=__pycache__ --exclude='*.pyc' -cf - . | tar -C "$stage/$name/overlay" -xf -
-    # Offline installs run install.sh from this archive, so include the
-    # allowlisted PWM overlay compiler and its trusted DTS inputs as well.
+    # Board setup also runs from the extracted offline archive.
     mkdir -p "$stage/$name/tools" "$stage/$name/device-tree"
     cp "$SCRIPT_DIR/tools/robotd_component.py" "$stage/$name/tools/"
     cp "$SCRIPT_DIR/tools/policy_component.py" "$stage/$name/tools/"
@@ -235,8 +241,13 @@ do_pack() {
     cp "$SCRIPT_DIR/tools/migrate-board-config.py" "$stage/$name/tools/"
     cp "$SCRIPT_DIR/tools/repair-policy-config.py" "$stage/$name/tools/"
     cp "$SCRIPT_DIR/tools/prepare-camera.py" "$stage/$name/tools/"
+    for tool in install-orangepi-audio.py prepare-orangepi-audio.py build-orangepi-aic3x.py fetch-orangepi-aic3x.py; do
+        cp "$SCRIPT_DIR/tools/$tool" "$stage/$name/tools/"
+    done
+    "${ZELUX_PYTHON:-python3}" "$SCRIPT_DIR/tools/fetch-orangepi-aic3x.py" \
+        --copy-from "$SCRIPT_DIR/vendor-source" --output "$stage/$name/vendor-source"
     mkdir -p "$stage/$name/docs"
-    for doc in full-release.md board-initialization.md orangepi-camera.md release-notes-1.1.0.md DEPLOYMENT-GUIDE-1.1.0.md; do
+    for doc in full-release.md board-initialization.md orangepi-camera.md hat-layer-implementation.md release-notes-1.1.0.md DEPLOYMENT-GUIDE-1.1.0.md; do
         cp "$SCRIPT_DIR/docs/$doc" "$stage/$name/docs/"
     done
     mkdir -p "$stage/$name/profiles"
@@ -304,8 +315,8 @@ release_prerequisites() {
         fi
     done
     [ "${#missing[@]}" -gt 0 ] || return 0
-    if [ "$OFFLINE" -eq 1 ] || [ "$DRY_RUN" -eq 1 ]; then
-        die "缺少基础系统依赖：${missing[*]}。离线/预览不会联网安装；请先准备基础系统"
+    if [ "$OFFLINE" -eq 1 ] || [ "$DRY_RUN" -eq 1 ] || [ "$DO_DEPS" -eq 0 ]; then
+        die "缺少基础系统依赖：${missing[*]}。离线、预览和 --no-deps 模式需预装依赖"
     fi
     confirm "安装基础系统依赖（需要联网，不编译源码）：${missing[*]}？" || die "已取消"
     apt-get update
@@ -704,10 +715,32 @@ EOF
 }
 
 # ---------------------------------------------------------------- 主流程
+run_audio() {
+    local source="$1"
+    shift
+    local audio_args=("$@")
+    [ "$OFFLINE" -eq 0 ] && [ "$DO_DEPS" -eq 1 ] || audio_args+=(--no-deps)
+    "${ZELUX_PYTHON:-python3}" "$source/tools/install-orangepi-audio.py" "${audio_args[@]}"
+}
+
 main() {
     [ -z "$CAMERA" ] || { [ "$CAMERA" = "imx219-cam1" ] && [ "$MODE" = "install" ]; } || die "--camera 仅支持安装时选择 imx219-cam1"
-    if [ "$MODE" != "prepare-board" ] && { [ "$PREPARE_POWER_ACK" -eq 1 ] || [ "$PREPARE_REBOOT" -eq 1 ]; }; then
-        die "--servo-power-disconnected / --reboot 只用于 --prepare-board，不会隐式重启普通安装"
+    [ "$WITH_D1_AUDIO" -eq 0 ] || [ "$MODE" = install ] || die "--with-d1-audio 只用于完整安装"
+    if [ "$WITH_D1_AUDIO" -eq 1 ] || [ "$MODE" = prepare-audio ] || [ "$MODE" = rollback-audio ]; then
+        [ "$BOARD" = auto ] || [ "$BOARD" = orangepi-zero3w ] || die "本音频配置仅支持 Orange Pi Zero 3W"
+    fi
+    if [ "$MODE" != "prepare-board" ] && [ "$MODE" != "prepare-audio" ] && { [ "$PREPARE_POWER_ACK" -eq 1 ] || [ "$PREPARE_REBOOT" -eq 1 ]; }; then
+        die "--servo-power-disconnected / --reboot 只用于 --prepare-board 或 --prepare-audio"
+    fi
+    if [ "$MODE" = prepare-audio ] || [ "$MODE" = rollback-audio ]; then
+        local audio_source="$SCRIPT_DIR" audio_args=()
+        if [ -n "$OFFLINE_PKG" ]; then resolve_src; audio_source="$SRC_ROOT"; fi
+        [ "$DRY_RUN" -eq 0 ] || audio_args+=(--dry-run)
+        [ "$MODE" != rollback-audio ] || audio_args+=(--rollback)
+        [ "$PREPARE_POWER_ACK" -eq 0 ] || audio_args+=(--servo-power-disconnected)
+        [ "$PREPARE_REBOOT" -eq 0 ] || audio_args+=(--reboot)
+        run_audio "$audio_source" "${audio_args[@]}"
+        return 0
     fi
     if [ "$MODE" = "prepare-board" ]; then
         [ "$BOARD" = "auto" ] || [ "$BOARD" = "orangepi-zero3w" ] || die "当前自动初始化仅支持 Orange Pi Zero 3W"
@@ -753,6 +786,10 @@ main() {
     fi
     check_preflight
     board_check
+    if [ "$WITH_D1_AUDIO" -eq 1 ]; then
+        [ "$BOARD_ID" = orangepi-zero3w ] || die "D1 扬声器安装仅支持 Orange Pi Zero 3W"
+        run_audio "$SRC_ROOT" --dry-run
+    fi
     if [ -n "$CAMERA" ]; then
         python3 "$SRC_ROOT/tools/prepare-camera.py" --board "$BOARD_ID"
     fi
@@ -775,6 +812,7 @@ main() {
     if ! confirm "把 ZELUX $VERSION 装到这台机器（会重启 zeluxd，备份在 $BACKUP）？"; then
         die "已取消"
     fi
+    if [ "$WITH_D1_AUDIO" -eq 1 ]; then run_audio "$SRC_ROOT" --ensure-deps; fi
 
     # Initialize the shared manifest before recording robotd backup entries.
     mkdir -p "$BACKUP" "$BACKUP_ROOT"
@@ -849,6 +887,7 @@ main() {
         die "健康检查没过（已自动回滚，备份见 $BACKUP）"
     fi
 
+    if [ "$WITH_D1_AUDIO" -eq 1 ]; then run_audio "$SRC_ROOT"; fi
     ROLLBACK_ARMED=0
     summary
 }

@@ -2,3 +2,4 @@
 *.sh text eol=lf
 tools/*.py text eol=lf
 overlay/** text eol=lf
+vendor-source/** text eol=lf

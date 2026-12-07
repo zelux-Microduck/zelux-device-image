@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: GPL-2.0-or-later OR MIT
+/dts-v1/;
+/plugin/;
+
+/*
+ * Orange Pi Zero 3W (A733), standard D1 Robot HAT on J4.
+ * Audio binding adapted from cyber-zoo/meta-saha at ba9efb85aadcf3c40d86eccfb6bbb541ef3d12e8,
+ * sun60i-a733-orangepi-zero3w-microduck.dts (GPL-2.0-or-later OR MIT).
+ * The HAT supplies its own 12 MHz codec clock. Leave PB4 unclaimed
+ * in both pinctrl states. TWI1 must already be disabled on PB7/PB8.
+ */
+
+/ {
+    compatible = "xunlong,orangepi-zero3w";
+};
+
+&twi0 {
+    #address-cells = <1>;
+    #size-cells = <0>;
+    status = "okay";
+
+    d1_aic3104: codec@18 {
+        compatible = "ti,tlv320aic3104";
+        reg = <0x18>;
+        #sound-dai-cells = <0>;
+    };
+};
+
+&pio {
+    d1_i2s0_sleep: zelux-d1-i2s0-sleep {
+        pins = "PB5", "PB6", "PB7", "PB8";
+        function = "io_disabled";
+        allwinner,drive = <1>;
+        bias-disable;
+    };
+};
+
+&i2s0_plat {
+    pinctrl-0 = <&i2s0_pins_b &i2s0_pins_c &i2s0_pins_d &i2s0_pins_e>;
+    pinctrl-1 = <&d1_i2s0_sleep>;
+    status = "okay";
+};
+
+/* The vendor DT defines an AC101 machine on the same CPU DAI. */
+&i2s0_mach {
+    status = "disabled";
+};
+
+&{/} {
+    sound-aic3104 {
+        compatible = "allwinner,sunxi-snd-mach";
+        soundcard-mach,name = "aic3104";
+        soundcard-mach,format = "i2s";
+        soundcard-mach,slot-num = <2>;
+        soundcard-mach,slot-width = <32>;
+        soundcard-mach,bitclock-master = <&d1_aic3104_cpu>;
+        soundcard-mach,frame-master = <&d1_aic3104_cpu>;
+
+        d1_aic3104_cpu: soundcard-mach,cpu {
+            sound-dai = <&i2s0_plat>;
+            soundcard-mach,mclk-fp = <12000000 12000000>;
+            soundcard-mach,mclk-fs = <1>;
+            soundcard-mach,pll-fs = <1>;
+        };
+
+        soundcard-mach,codec {
+            sound-dai = <&d1_aic3104>;
+        };
+    };
+};

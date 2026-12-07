@@ -3,6 +3,48 @@
 原 J7 实现记录日期：2026-12-01。下述“已实现”仅指原 J7 范围。
 2026-12-02 扩充四接口档案，J5/J6/J8 的设备绑定尚未完成，详见文末补充。
 
+## D1 板载扬声器
+
+D1 v3 档案声明 AIC3104、PAM8406D、I²C 地址及固定 I²S 引脚。Orange Pi Zero 3W
+在已应用 D1 标准挂载、系统已有 `aic3104` ALSA 声卡且 `amixer` /`aplay` 可用时，
+可在 Studio 的「系统 → HAT 扩展板 → 板载扬声器」查看状态、设置音量、静音和播放测试音。
+Agent 使用现有 `zelux` 用户的音频设备权限，控制仅针对运行时 ALSA 状态。音量 0 关闭
+Line 输出，保留 PCM 音量。调高 PCM 音量保留当前静音状态。
+
+### 安装与试音
+
+在 Orange Pi Zero 3W（Armbian `6.6.98-vendor-sun60iw2`）上解压包含本功能的
+完整 ARM64 安装包，进入解压目录，运行 `sudo bash install.sh --with-d1-audio`。
+已装好配套 Studio、Agent 和 D1 v3 档案的设备，可以直接在仓库或包内运行
+`sudo bash install.sh --prepare-audio` 补装音频。
+
+安装器校验随附的 codec 源码，使用当前内核对应的 headers 编译模块，并将音频
+overlay 加入现有启动配置。首次安装缺少系统依赖时需要可用的 Armbian 软件源，或预先
+安装与运行内核软件包版本一致的 headers、编译工具、设备树工具和 alsa-utils。以实测的
+Armbian `26.11.3` 为例，如软件源已下架该版本且设备也没有对应 headers，需要先从原镜像
+配套的软件包补装 `linux-headers-vendor-sun60iw2=26.11.3`，再执行同一条安装命令。
+
+1. 先在断电时确认扬声器的两根线分别接到 D1 的 J1 两个端子。安装完成后，
+   固定机器人、断开舵机电源，重启主控使 overlay 生效。
+2. 在 Studio 的「系统 → HAT 扩展板」预览并挂载 D1；已有挂载直接使用。
+3. 点击「板载扬声器 → 播放测试音」。应能从 J1 听到三个依次升高的音。
+   如状态异常，运行 `aplay -l` 检查是否列出 `aic3104`，并检查页面上的静音和音量。
+
+安装预检使用 `sudo bash install.sh --prepare-audio --dry-run`。撤销本次音频安装使用
+`sudo bash install.sh --rollback-audio`，随后按相同方式重启主控。
+
+### 实机记录
+
+2026-12-06 已在一台 Orange Pi Zero 3W 上完成配套部署。内核与 headers 均为 Armbian
+软件包 26.11.3，两个模块在板上构建并加载。主控重新上电后，ALSA 同时枚举 HDMI 和
+`aic3104`，后者的播放设备为 `tlv320aic3x-hifi`。以 Agent 用户运行扬声器后端，
+PCM 音量回读 30%，Line 输出已开启，半秒测试音播放调用成功。Studio 和 Agent 健康端点
+均返回 HTTP 200，启动环境保留 UART0 r2。以上回读记录对应本次开机。
+
+同日完成实体 J1 扬声器听音验证。原半秒低幅提示音在现场未听到；保持当前 mixer
+设置，换用三音信号后现场确认出声。Agent 更新为 1.36 秒渐强三音后，再次以 Agent
+用户调用 Studio 使用的试音处理函数，音量回读 89%、未静音，现场确认能听清。
+
 ## 入口与行为
 
 Studio 左栏提供独立的“系统 → HAT 扩展板”页面，仅管理 HAT 品牌、型号、显示名称和挂载/移除。
