@@ -7,13 +7,7 @@ GitHub 自动生成的 Source code 压缩包不是安装包。完整发行包含
 运行库、Studio、Agent、驱动、配套模型和 Python wheels；发布流程、目标系统及安装步骤见
 [完整软件发行](docs/full-release.md)。若尚无经过验收的正式附件，不要把源码或开发包当作成品。
 
-**Orange Pi Zero 3W + D1 扬声器**　从 1.2.0 起，主控完成常规初始化后，在完整安装包的解压目录执行下面一条命令，即可同时安装 Studio 并准备 J1 扬声器。当前支持的 Armbian 内核为 `6.6.98-vendor-sun60iw2`。出厂系统若仍占用 UART0，请先完成[板卡初始化](docs/board-initialization.md)。
-
-```bash
-sudo bash install.sh --with-d1-audio
-```
-
-安装完成后，固定机器人、断开舵机电源并重启主控。在 Studio 的「系统 → HAT 扩展板」挂载 D1，点击「板载扬声器 → 播放测试音」。如果已经安装了配套版本的 Studio 和 Agent，只需从本仓库或安装包运行 `sudo bash install.sh --prepare-audio`。[依赖、回滚与实测记录](docs/hat-layer-implementation.md#d1-板载扬声器)
+**Orange Pi Zero 3W + D1 扬声器**　正常安装完整包（`sudo bash install.sh`）后，在 Studio 的「系统 → HAT 扩展板」选择 D1 并确认挂载。主控会自动准备 J1 扬声器，页面显示部署进度。如果提示重启，固定机器人、断开舵机电源，再重启主控并点击「播放测试音」。当前支持 Armbian 内核 `6.6.98-vendor-sun60iw2`。[新板初始化](docs/board-initialization.md) · [扬声器安装与试音](docs/hat-layer-implementation.md#d1-板载扬声器)
 
 以下装配/构建章节仅面向维护者。标准包缺少模型或运行依赖时拒绝生成；
 `--pack-dev` 才允许维护者生成明确标记的不完整开发包。

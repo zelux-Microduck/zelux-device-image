@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Install the Orange Pi Zero 3W D1 codec and initialize its J1 mixer on first boot."""
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -214,7 +215,7 @@ def rollback(dry_run=False):
     print("D1 boot configuration rolled back. Reboot when ready to unload the codec.")
 
 
-def install(candidate, before, after):
+def install(candidate, before, after, guard=None):
     payload = {MODDIR / name: (candidate / name).read_bytes() for name in MODULES}
     payload.update({DTBO: (candidate / DTBO.name).read_bytes(), PROGRAM: Path(__file__).read_bytes(),
                     UNIT: UNIT_TEXT.encode()})
@@ -223,6 +224,8 @@ def install(candidate, before, after):
             raise ValueError(f"Existing unmanaged audio file: {path}")
     if ENV.read_bytes() != before:
         raise ValueError(f"Boot settings changed while building. Retry: {ENV}")
+    if guard:
+        guard()
     journal = STATE / "installed.json"
     record = {"phase": "preparing", "boot_id": boot_id(),
               "files": {path.name: digest(data) for path, data in payload.items()}}
@@ -236,6 +239,8 @@ def install(candidate, before, after):
         run("systemctl", "daemon-reload")
         run("systemctl", "enable", UNIT.name)
         validate_files(record)
+        if guard:
+            guard()
         set_env(before, after)
         record["phase"] = "installed"
         atomic_write(journal, json.dumps(record).encode(), 0o600)
@@ -280,7 +285,7 @@ def initialize_mixer():
     raise ValueError("aic3104 playback card did not appear. Check kernel logs and the D1 connection.")
 
 
-def prepare(dry_run, no_deps):
+def prepare(dry_run, no_deps, guard=None):
     before = ENV.read_bytes()
     after = overlay_env(before, True)
     journal = STATE / "installed.json"
@@ -297,12 +302,14 @@ def prepare(dry_run, no_deps):
                 atomic_write(journal, json.dumps(record).encode(), 0o600)
             else:
                 rollback()
-                return prepare(False, no_deps)
+                return prepare(False, no_deps, guard)
         validate_files(record)
         if after != before:
             raise ValueError("Audio overlay was removed from armbianEnv.txt; use --rollback-audio before reinstalling.")
         if CARD.is_dir():
             if not dry_run and not (STATE / "mixer.done").exists():
+                if guard:
+                    guard()
                 initialize_mixer()
             print("D1 playback card aic3104 is registered.")
             return False
@@ -320,6 +327,8 @@ def prepare(dry_run, no_deps):
             elif dry_run:
                 print("Existing D1 J1 route is inactive. Would initialize its mixer.")
             else:
+                if guard:
+                    guard()
                 with tempfile.TemporaryDirectory(prefix="zelux-d1-mixer-") as tmp:
                     snapshot = Path(tmp) / "asound.state"
                     run("alsactl", "-f", snapshot, "store", "aic3104")
@@ -341,9 +350,25 @@ def prepare(dry_run, no_deps):
         with tempfile.TemporaryDirectory(prefix="zelux-d1-install-") as temp:
             candidate = Path(temp) / "candidate"
             run(sys.executable, PREPARE, "--output", candidate)
-            install(candidate, before, after)
+            install(candidate, before, after, guard)
     print("D1 audio prepared. Reboot the controller when ready, then use Studio's speaker test.")
     return True
+
+
+@contextmanager
+def installation_lock():
+    import fcntl
+    STATE.mkdir(mode=0o700, exist_ok=True)
+    with (STATE / "lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def prepare_applied(guard, no_deps):
+    with installation_lock():
+        guard()
+        check_board()
+        return prepare(False, no_deps, guard)
 
 
 def main():
@@ -353,6 +378,7 @@ def main():
     parser.add_argument("--rollback", action="store_true")
     parser.add_argument("--initialize-mixer", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--ensure-deps", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--applied-hat", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--reboot", action="store_true")
     parser.add_argument("--servo-power-disconnected", action="store_true")
     args = parser.parse_args()
@@ -363,13 +389,16 @@ def main():
         parser.error("Use sudo to install or roll back D1 audio")
     os.environ["LC_ALL"] = "C"
     os.environ["PATH"] = os.pathsep.join([os.environ.get("PATH", ""), "/usr/sbin", "/sbin"])
+    if args.applied_hat:
+        if any(value for key, value in vars(args).items() if key != "applied_hat"):
+            parser.error("--applied-hat runs only as the HAT deployment service")
+        sys.path.insert(0, "/usr/local/lib/zelux")
+        from hat_audio_deployment import reconcile
+        return reconcile(prepare_applied, atomic_write)
     check_board()
     if args.dry_run:
         return rollback(True) if args.rollback else prepare(True, args.no_deps)
-    import fcntl
-    STATE.mkdir(mode=0o700, exist_ok=True)
-    with (STATE / "lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with installation_lock():
         if args.rollback:
             rollback()
         elif args.initialize_mixer:

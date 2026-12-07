@@ -13,7 +13,7 @@
 # 不会动：分区表、bootloader、已有用户的其它配置、别人的 NetworkManager 连接。
 #
 # 用法：
-#   sudo ./install.sh                     # 从当前仓库安装/升级（幂等，可以反复跑）
+#   sudo ./install.sh                     # 安装/升级 Studio；在 HAT 页挂载 D1 后自动准备扬声器
 #   sudo ./install.sh --dev               # 开发模式：/opt/zelux/current 指向仓库，改代码即生效
 #   sudo ./install.sh --offline [pkg.tar.gz]  # 现场没网：从本地包装（默认找 ./zelux-duck-<ver>-arm64.tar.gz）
 #   ./install.sh --pack                   # 在开发机上打离线包（不需要 root）
@@ -26,7 +26,7 @@
 #   ./install.sh --list-boards             # read-only, no root or components needed
 #   ./install.sh --prepare-board --dry-run # read-only board preparation preview
 #   sudo ./install.sh --prepare-board --servo-power-disconnected --reboot
-#   sudo ./install.sh --with-d1-audio      # 安装 Studio，同时准备 Orange Pi Zero 3W + D1 扬声器
+#   sudo ./install.sh --with-d1-audio      # 维护用：安装时提前准备 D1 音频
 #   sudo ./install.sh --prepare-audio      # 只准备 D1 音频，可加 --dry-run 预览
 #   sudo ./install.sh --rollback-audio     # 撤销音频安装器添加的启动配置与驱动
 #   sudo ./install.sh --rollback-last     # 手工回滚到上一次安装前的状态
@@ -44,6 +44,9 @@ readonly STATE_DIR="/var/lib/zelux"
 readonly BACKUP_ROOT="$STATE_DIR/backup"
 readonly OPT_ROOT="/opt/zelux"
 readonly UNITS_ENABLED="zeluxd zelux-fand zelux-pwm-setupd zelux-robot-configd zelux-firstboot"
+readonly -a HAT_AUDIO_UNITS=(zelux-hat-audio.path zelux-hat-audio.service)
+readonly D1_AUDIO_ROOT="/usr/share/zelux/d1-audio"
+readonly D1_AUDIO_OFFLINE="/etc/zelux/d1-audio-offline"
 
 MODE="install"          # install | pack | rollback
 DEV_MODE=0
@@ -241,11 +244,8 @@ do_pack() {
     cp "$SCRIPT_DIR/tools/migrate-board-config.py" "$stage/$name/tools/"
     cp "$SCRIPT_DIR/tools/repair-policy-config.py" "$stage/$name/tools/"
     cp "$SCRIPT_DIR/tools/prepare-camera.py" "$stage/$name/tools/"
-    for tool in install-orangepi-audio.py prepare-orangepi-audio.py build-orangepi-aic3x.py fetch-orangepi-aic3x.py; do
-        cp "$SCRIPT_DIR/tools/$tool" "$stage/$name/tools/"
-    done
-    "${ZELUX_PYTHON:-python3}" "$SCRIPT_DIR/tools/fetch-orangepi-aic3x.py" \
-        --copy-from "$SCRIPT_DIR/vendor-source" --output "$stage/$name/vendor-source"
+    cp "$SCRIPT_DIR/tools/stage-d1-audio.py" "$stage/$name/tools/"
+    "${ZELUX_PYTHON:-python3}" "$SCRIPT_DIR/tools/stage-d1-audio.py" --output "$stage/$name"
     mkdir -p "$stage/$name/docs"
     for doc in full-release.md board-initialization.md orangepi-camera.md hat-layer-implementation.md release-notes-1.1.0.md DEPLOYMENT-GUIDE-1.1.0.md; do
         cp "$SCRIPT_DIR/docs/$doc" "$stage/$name/docs/"
@@ -259,7 +259,7 @@ do_pack() {
         cp -a "$COMPONENT_ROOT/policies" "$stage/$name/policies"
     fi
     install -m 0755 "$SCRIPT_DIR/tools/build-pwm-overlays.sh" "$stage/$name/tools/build-pwm-overlays.sh"
-    cp -a "$SCRIPT_DIR/device-tree/overlays" "$stage/$name/device-tree/overlays"
+    cp -a "$SCRIPT_DIR/device-tree/overlays/." "$stage/$name/device-tree/overlays/"
     if [ "$DEV_PACKAGE" -eq 0 ]; then
         mkdir -p "$stage/$name/overlay/opt/zelux/wheels"
         cp "$COMPONENT_ROOT/wheels/"*.whl "$stage/$name/overlay/opt/zelux/wheels/"
@@ -384,7 +384,7 @@ backup_file() {
 # 只允许回滚 /etc /usr/local /opt/zelux /var/lib/zelux-fan 下的路径（防手滑）
 path_allowed() {
     case "$1" in
-        /etc/*|/usr/local/*|/usr/share/zelux/boards/*|/usr/share/zelux/hats/*|"$OPT_ROOT"/*|/var/lib/zelux-fan/*|/opt/robot/daemon/current|/usr/lib/sysusers.d/zelux-robot.conf) return 0 ;;
+        /etc/*|/usr/local/*|/usr/share/zelux/boards/*|/usr/share/zelux/hats/*|"$D1_AUDIO_ROOT"/*|"$OPT_ROOT"/*|/var/lib/zelux-fan/*|/opt/robot/daemon/current|/usr/lib/sysusers.d/zelux-robot.conf) return 0 ;;
         *) return 1 ;;
     esac
 }
@@ -393,7 +393,14 @@ do_rollback() {
     local backup="$1"
     local manifest="$backup/manifest.tsv"
     [ -f "$manifest" ] || { warn "没有备份清单：$manifest"; return 1; }
-    local kind path
+    local kind path u
+    if [ -f "$backup/hat-audio-enabled-before.txt" ]; then
+        for u in "${HAT_AUDIO_UNITS[@]}"; do
+            if ! grep -Fxq "$u" "$backup/hat-audio-enabled-before.txt"; then
+                systemctl disable --now "$u" >/dev/null 2>&1 || true
+            fi
+        done
+    fi
     # 倒序还原：先还原后写的，语义上更接近"退回原样"
     while IFS=$'\t' read -r kind path; do
         [ -n "${path:-}" ] || continue
@@ -454,6 +461,8 @@ install_files() {
         [ -e "$f" ] || continue
         printf '%s\n' "/etc/systemd/system/$(basename "$f")" >> "$BACKUP/planned.txt"
     done
+    python3 "$SRC_ROOT/tools/stage-d1-audio.py" --list | sed "s#^#$D1_AUDIO_ROOT/#" >> "$BACKUP/planned.txt"
+    printf '%s\n' "$D1_AUDIO_OFFLINE" >> "$BACKUP/planned.txt"
 
     while IFS= read -r rel; do
         [ -n "$rel" ] || continue
@@ -476,7 +485,7 @@ install_files() {
     step "写入 overlay（/etc /usr/local）"
     # Exclude zelux.toml from rsync to preserve user PWM mappings during upgrade.
     # The template config is installed below only if the file doesn't already exist.
-    rsync -aHAX --numeric-ids \
+    rsync -aHAX --chown=0:0 --chmod=go-w \
         --exclude 'opt/zelux/README.md' \
         --exclude 'etc/NetworkManager/system-connections/' \
         --exclude 'etc/zelux/zelux.toml' \
@@ -497,6 +506,12 @@ install_files() {
     cp "$SRC_ROOT/profiles/boards/"*.json /usr/share/zelux/boards/
     mkdir -p /usr/share/zelux/hats
     cp "$SRC_ROOT/profiles/hats/"*.json /usr/share/zelux/hats/
+    python3 "$SRC_ROOT/tools/stage-d1-audio.py" --output "$D1_AUDIO_ROOT"
+    if [ "$OFFLINE" -eq 1 ] || [ "$DO_DEPS" -eq 0 ]; then
+        install -m 0644 /dev/null "$D1_AUDIO_OFFLINE"
+    else
+        rm -f -- "$D1_AUDIO_OFFLINE"
+    fi
 
     # Install template config only for brand-new installs (preserve existing user config)
     if [ ! -f "/etc/zelux/zelux.toml" ]; then
@@ -642,6 +657,13 @@ enable_services() {
         if [ "$u" = "zelux-firstboot" ] && [ "$DO_FIRSTBOOT" -eq 0 ]; then continue; fi
         systemctl enable "$u.service" >/dev/null 2>&1 || warn "enable $u 失败"
     done
+    : > "$BACKUP/hat-audio-enabled-before.txt"
+    for u in "${HAT_AUDIO_UNITS[@]}"; do
+        if systemctl is-enabled --quiet "$u"; then
+            printf '%s\n' "$u" >> "$BACKUP/hat-audio-enabled-before.txt"
+        fi
+    done
+    systemctl enable "${HAT_AUDIO_UNITS[@]}" || die "无法启用 D1 音频部署服务"
     systemctl restart zelux-fand.service || warn "zelux-fand 起不来（风扇会不转，看 journal）"
     systemctl restart zelux-pwm-setupd.service || warn "zelux-pwm-setupd 起不来（Studio 不能自动配置 PWM overlay）"
     systemctl restart zelux-robot-configd.service || warn "zelux-robot-configd 起不来（Studio 不能离线配置舵机协议）"
@@ -799,6 +821,7 @@ main() {
         step "DRY RUN：以下是会写入/覆盖的路径（没有真写）"
         ( cd "$SRC_OVERLAY" && find . -type f -print ) | sed 's#^\./##' | sed 's#^#/#' >&2
         printf '/etc/systemd/system/{zeluxd,zelux-fand,zelux-firstboot,zelux-update}.service\n' >&2
+        printf '/usr/share/zelux/d1-audio/**\n/etc/systemd/system/zelux-hat-audio.{path,service}\n' >&2
         printf '/usr/local/sbin/zelux-board-init\n' >&2
         [ -z "$CAMERA" ] || printf '/etc/modules-load.d/zelux-camera-imx219.conf（并加载 imx219、vin_v4l2）\n' >&2
         printf '%s/releases/%s/software/**\n' "$OPT_ROOT" "$VERSION" >&2
@@ -875,7 +898,7 @@ main() {
         log "--no-deps：跳过依赖安装"
     fi
 
-    systemd-tmpfiles --create /etc/tmpfiles.d/zelux.conf >/dev/null 2>&1 || true
+    systemd-tmpfiles --create /etc/tmpfiles.d/zelux.conf || die "无法创建 ZELUX 运行目录和 HAT 部署请求文件"
     udevadm control --reload-rules >/dev/null 2>&1 || true
     udevadm trigger --subsystem-match=tty >/dev/null 2>&1 || true
 
@@ -888,6 +911,9 @@ main() {
     fi
 
     if [ "$WITH_D1_AUDIO" -eq 1 ]; then run_audio "$SRC_ROOT"; fi
+    if [ "$DO_RESTART" -eq 1 ]; then
+        systemctl start --no-block "${HAT_AUDIO_UNITS[@]}" || die "无法启动 D1 音频部署服务"
+    fi
     ROLLBACK_ARMED=0
     summary
 }

@@ -138,6 +138,25 @@ class AudioInstallTests(unittest.TestCase):
         self.assertFalse((audio.STATE / "installed.json").exists())
         self.assertFalse(any(path.exists() for path in audio.managed_paths()))
 
+    def test_removal_during_build_or_module_loading_cannot_enable_overlay(self):
+        for stop_at in ("--output", "modprobe"):
+            with self.subTest(stop_at=stop_at):
+                selected = True
+                def run(*args):
+                    nonlocal selected
+                    self.command(*args)
+                    if stop_at in args:
+                        selected = False
+                def guard():
+                    if not selected:
+                        raise ValueError("D1 removed")
+                self.runner.side_effect = run
+                with self.assertRaisesRegex(ValueError, "D1 removed"):
+                    audio.prepare(False, False, guard)
+                self.assertEqual(audio.ENV.read_bytes(), self.before)
+                self.assertFalse((audio.STATE / "installed.json").exists())
+                self.assertFalse(any(path.exists() for path in audio.managed_paths()))
+
     def test_interrupted_install_is_recovered_before_retry(self):
         audio.prepare(False, False)
         journal = audio.STATE / "installed.json"

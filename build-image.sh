@@ -402,7 +402,7 @@ require_rootfs() {
 inject_overlay() {
     require_rootfs
     step "注入 overlay"
-    rsync -aHAX --numeric-ids --exclude=__pycache__/ --exclude='*.pyc' \
+    rsync -aHAX --chown=0:0 --chmod=go-w --exclude=__pycache__/ --exclude='*.pyc' \
         --exclude='etc/zelux/zelux.toml' --exclude='etc/udev/rules.d/99-zelux.rules' \
         "$OVERLAY_DIR/" "$MNT/"
     # A Windows working tree can still contain CRLF despite the checkout attributes.
@@ -415,6 +415,7 @@ inject_overlay() {
     install -D -m 0755 "$SCRIPT_DIR/tools/build-pwm-overlays.sh" "$MNT/usr/local/libexec/zelux-build-pwm-overlays"
     install -D -m 0755 "$SCRIPT_DIR/tools/prepare-orangepi-uart.py" "$MNT/usr/local/sbin/zelux-board-init"
     install -D -m 0755 "$SCRIPT_DIR/tools/migrate-board-config.py" "$MNT/usr/local/sbin/zelux-config-migrate"
+    python3 "$SCRIPT_DIR/tools/stage-d1-audio.py" --output "$MNT/usr/share/zelux/d1-audio"
     # 单元文件以 software/systemd 为唯一真源（overlay 里那份是给"手工 rsync"用的副本）
     local f b
     for f in "$UNITS_DIR"/*.service; do
@@ -926,6 +927,9 @@ enable_units() {
     for u in zeluxd zelux-fand zelux-pwm-setupd zelux-robot-configd zelux-firstboot; do
         ln -sfn "/etc/systemd/system/${u}.service" "$wants/${u}.service"
     done
+    for u in zelux-hat-audio.path zelux-hat-audio.service; do
+        ln -sfn "/etc/systemd/system/$u" "$wants/$u"
+    done
     # sshd / NetworkManager：官方镜像一般已经开了，缺了就补
     local t
     for pair in "ssh.service:/lib/systemd/system/ssh.service" \
@@ -1009,6 +1013,8 @@ verify_units() {
         "$MNT"/etc/systemd/system/zeluxd.service \
         "$MNT"/etc/systemd/system/zelux-fand.service \
         "$MNT"/etc/systemd/system/zelux-pwm-setupd.service \
+        "$MNT"/etc/systemd/system/zelux-hat-audio.path \
+        "$MNT"/etc/systemd/system/zelux-hat-audio.service \
         "$MNT"/etc/systemd/system/zelux-robot-configd.service \
         "$MNT"/etc/systemd/system/zelux-firstboot.service \
         "$MNT"/etc/systemd/system/zelux-update.service >/tmp/zelux-verify.log 2>&1; then

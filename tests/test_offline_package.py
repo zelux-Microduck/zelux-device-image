@@ -88,6 +88,20 @@ class OfflinePackageTests(unittest.TestCase):
                 for relative, digest in codec_sources.items():
                     with bundle.extractfile(f"{package_name}/vendor-source/{relative}") as stream:
                         self.assertEqual(hashlib.sha256(stream.read()).hexdigest(), digest, relative)
+                bundle.extractall(Path(tmp) / "extracted", filter="data")
+
+            # Exercise installation from the unpacked archive, with no checkout nearby.
+            unpacked = Path(tmp) / "extracted" / package_name
+            stage = unpacked / "tools/stage-d1-audio.py"
+            runtime = Path(tmp) / "rootfs/usr/share/zelux/d1-audio"
+            subprocess.run([sys.executable, stage, "--output", runtime], check=True)
+            listed = subprocess.check_output([sys.executable, stage, "--list"], text=True).splitlines()
+            self.assertCountEqual(listed, [p.relative_to(runtime).as_posix()
+                                           for p in runtime.rglob("*") if p.is_file()])
+            for relative in listed:
+                self.assertEqual((runtime / relative).read_bytes(), (unpacked / relative).read_bytes())
+            subprocess.run([sys.executable, runtime / "tools/install-orangepi-audio.py", "--help"],
+                           cwd=runtime, stdout=subprocess.DEVNULL, check=True)
 
         required = {
             f"{package_name}/install.sh",
@@ -102,6 +116,10 @@ class OfflinePackageTests(unittest.TestCase):
             f"{package_name}/tools/repair-policy-config.py",
             f"{package_name}/tools/prepare-camera.py",
             f"{package_name}/tools/install-orangepi-audio.py",
+            f"{package_name}/tools/stage-d1-audio.py",
+            f"{package_name}/overlay/usr/local/lib/zelux/hat_audio_deployment.py",
+            f"{package_name}/overlay/etc/systemd/system/zelux-hat-audio.service",
+            f"{package_name}/overlay/etc/systemd/system/zelux-hat-audio.path",
             f"{package_name}/tools/prepare-orangepi-audio.py",
             f"{package_name}/tools/build-orangepi-aic3x.py",
             f"{package_name}/tools/fetch-orangepi-aic3x.py",

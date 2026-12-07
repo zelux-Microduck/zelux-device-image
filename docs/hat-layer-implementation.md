@@ -13,30 +13,30 @@ Line 输出，保留 PCM 音量。调高 PCM 音量保留当前静音状态。
 
 ### 安装与试音
 
-在 Orange Pi Zero 3W（Armbian `6.6.98-vendor-sun60iw2`）上解压包含本功能的
-完整 ARM64 安装包，进入解压目录，运行 `sudo bash install.sh --with-d1-audio`。
-已装好配套 Studio、Agent 和 D1 v3 档案的设备，可以直接在仓库或包内运行
-`sudo bash install.sh --prepare-audio` 补装音频。
+在 Orange Pi Zero 3W（Armbian `6.6.98-vendor-sun60iw2`）上进行常规安装。
+完整 ARM64 安装包的入口是 `sudo bash install.sh`。
+
+1. 断电时确认扬声器的两根线分别接到 D1 的 J1 两个端子。
+2. 在 Studio 的「系统 → HAT 扩展板」预览 D1 的标准插接并确认挂载。Agent 保存拓扑后通知板上的部署服务。升级前已经挂载的 D1 也会由服务检查。
+3. 在「板载扬声器」查看进度。若显示需要重启，固定机器人并断开舵机电源，再重启主控。若部署失败，按页面显示的原因处理后点击重试。
+4. 在同一页面点击「播放测试音」，应从 J1 听到三个依次升高的音。板端也可运行 `aplay -l` 确认 `aic3104` 已枚举。
 
 新板可选用 Orange Pi Zero 3W 的 Armbian 26.11.3 Trixie minimal（vendor 6.6.98）。
 该版本的原始镜像包含匹配的内核头文件、`Module.symvers`、编译器和 ALSA 工具。
-在这个系统上，单独安装扬声器可运行 `sudo bash install.sh --prepare-audio --offline`。
 [下载对应镜像](https://dl.armbian.com/orangepizero3w/archive/Armbian_26.11.3_Orangepizero3w_trixie_vendor_6.6.98_minimal.img.xz) · [核对压缩包 SHA-256](https://dl.armbian.com/orangepizero3w/archive/Armbian_26.11.3_Orangepizero3w_trixie_vendor_6.6.98_minimal.img.xz.sha)
 
 安装器校验随附的 codec 源码，使用当前内核对应的 headers 编译模块，并将音频
 overlay 加入现有启动配置。首次安装缺少系统依赖时需要可用的 Armbian 软件源，或预先
 安装与运行内核软件包版本一致的 headers、编译工具、设备树工具和 alsa-utils。以实测的
 Armbian `26.11.3` 为例，如软件源已下架该版本且设备也没有对应 headers，需要先从原镜像
-配套的软件包补装 `linux-headers-vendor-sun60iw2=26.11.3`，再执行同一条安装命令。
+配套的软件包补装 `linux-headers-vendor-sun60iw2=26.11.3`，随后在 Studio 重试。
 
-1. 先在断电时确认扬声器的两根线分别接到 D1 的 J1 两个端子。安装完成后，
-   固定机器人、断开舵机电源，重启主控使 overlay 生效。
-2. 在 Studio 的「系统 → HAT 扩展板」预览并挂载 D1；已有挂载直接使用。
-3. 点击「板载扬声器 → 播放测试音」。应能从 J1 听到三个依次升高的音。
-   如状态异常，运行 `aplay -l` 检查是否列出 `aic3104`，并检查页面上的静音和音量。
+维护时仍可用 `sudo bash install.sh --prepare-audio --dry-run` 单独预检。
+如需从启动配置移除本项目安装的音频驱动和 overlay，先在 Studio 解除 D1 挂载，
+再运行 `sudo bash install.sh --rollback-audio` 并安全重启主控。
 
-安装预检使用 `sudo bash install.sh --prepare-audio --dry-run`。撤销本次音频安装使用
-`sudo bash install.sh --rollback-audio`，随后按相同方式重启主控。
+部署日志可用 `journalctl -b -u zelux-hat-audio.service` 查看。普通安装允许服务在缺少依赖时
+向系统软件源请求对应的软件包。以 `--offline` 或 `--no-deps` 安装时，音频服务也只使用板上已有的依赖。
 
 ### 实机记录
 

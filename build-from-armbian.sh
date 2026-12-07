@@ -23,6 +23,8 @@ BASE=${BASE:-/root/off.img}
 BOARD=${ZELUX_BOARD:-radxa-zero3w}
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 SRC=${SRC:-$SCRIPT_DIR/components}
+OVERLAY_DIR="$SRC/overlay"
+[ -d "$OVERLAY_DIR" ] || OVERLAY_DIR="$SCRIPT_DIR/overlay"
 WHEELS=${WHEELS:-/root/wh313}
 WORK=${WORK:-/root/zb5}
 NEWSIZE=${NEWSIZE:-5G}
@@ -65,7 +67,7 @@ python3 "$SCRIPT_DIR/tools/robotd_component.py" verify --source "$SRC/robotd" --
 python3 "$SCRIPT_DIR/tools/policy_component.py" verify --source "$SRC/policies" --robotd "$SRC/robotd" --lock "$SRC/components.lock.yaml"
 [ "$(id -u)" -eq 0 ] || die "要 root"
 [ -f "$BASE" ] || die "找不到基底镜像 $BASE"
-[ -d "$SRC/overlay" ] || die "找不到 $SRC/overlay"
+[ -f "$OVERLAY_DIR/etc/systemd/system/zelux-hat-audio.path" ] || die "缺少包含 HAT 部署服务的 overlay：$OVERLAY_DIR"
 [ -d "$SRC/software" ] || die "找不到 $SRC/software"
 [ -d "$WHEELS" ] || die "找不到离线轮子目录 $WHEELS（cp313 aarch64）"
 for t in sgdisk sfdisk e2fsck resize2fs xz dtc sha256sum; do
@@ -123,18 +125,19 @@ log "已挂载，可用空间：$(df -h "$MNT" | awk 'NR==2{print $4}')"
 
 # ---------------------------------------------------------------------- 3
 step "3/10 注入 overlay（ZELUX 的脚本 / 单元 / 配置）"
-tar -C "$SRC/overlay" --exclude=__pycache__ --exclude='*.pyc' \
+tar -C "$OVERLAY_DIR" --owner=0 --group=0 --mode=go-w --exclude=__pycache__ --exclude='*.pyc' \
     --exclude='./etc/zelux/zelux.toml' --exclude='./etc/udev/rules.d/99-zelux.rules' \
     -cf - . | tar -C "$MNT" -xf -
 # Keep boot executables runnable when the source checkout was assembled on Windows.
-for script in "$SRC/overlay/usr/local/bin/"* "$SRC/overlay/usr/local/sbin/"*; do
-    [ ! -f "$script" ] || sed -i 's/\r$//' "$MNT/${script#"$SRC/overlay/"}"
+for script in "$OVERLAY_DIR/usr/local/bin/"* "$OVERLAY_DIR/usr/local/sbin/"*; do
+    [ ! -f "$script" ] || sed -i 's/\r$//' "$MNT/${script#"$OVERLAY_DIR/"}"
 done
 mkdir -p "$MNT/usr/local/libexec"
 install -D -m 0755 "$SCRIPT_DIR/tools/build-pwm-overlays.sh" "$MNT/usr/local/libexec/zelux-build-pwm-overlays"
 install -D -m 0755 "$SCRIPT_DIR/tools/prepare-orangepi-uart.py" "$MNT/usr/local/sbin/zelux-board-init"
 install -D -m 0755 "$SCRIPT_DIR/tools/migrate-board-config.py" "$MNT/usr/local/sbin/zelux-config-migrate"
-log "overlay 文件数：$(find "$SRC/overlay" -type f | wc -l)"
+python3 "$SCRIPT_DIR/tools/stage-d1-audio.py" --output "$MNT/usr/share/zelux/d1-audio"
+log "overlay 文件数：$(find "$OVERLAY_DIR" -type f | wc -l)"
 
 # ---------------------------------------------------------------------- 4
 step "4/10 注入 software 到 /opt/zelux/releases/$VERSION"
@@ -147,7 +150,7 @@ mkdir -p "$MNT/usr/share/zelux/hats"
 cp "$SCRIPT_DIR/profiles/hats/"*.json "$MNT/usr/share/zelux/hats/"
 python3 "$SCRIPT_DIR/overlay/usr/local/lib/zelux/board_profile.py" \
     --profiles "$SCRIPT_DIR/profiles/boards" --root "$MNT" --board "$BOARD" --apply \
-    --agent-template "$SRC/overlay/etc/zelux/zelux.toml" \
+    --agent-template "$OVERLAY_DIR/etc/zelux/zelux.toml" \
     --robot-template "$SRC/robotd/config/robotd.toml" >/dev/null
 python3 "$SCRIPT_DIR/tools/robotd_component.py" install --source "$SRC/robotd" --root "$MNT" --lock "$SRC/components.lock.yaml"
 python3 "$SCRIPT_DIR/tools/policy_component.py" install --source "$SRC/policies" --robotd "$SRC/robotd" --root "$MNT" --lock "$SRC/components.lock.yaml"
@@ -336,6 +339,9 @@ find "$MNT/etc/NetworkManager/system-connections" -name "*.nmconnection" -exec c
 touch "$MNT/etc/zelux/image-firstboot.enabled"
 for u in zeluxd zelux-fand zelux-pwm-setupd zelux-robot-configd zelux-firstboot; do
     ln -sfn "/etc/systemd/system/$u.service" "$WANTS/$u.service"
+done
+for u in zelux-hat-audio.path zelux-hat-audio.service; do
+    ln -sfn "/etc/systemd/system/$u" "$WANTS/$u"
 done
 rm -f "$WANTS/zelux-update.service"    # oneshot，只能人工/OTA 触发
 
