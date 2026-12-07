@@ -18,6 +18,11 @@ Line 输出，保留 PCM 音量。调高 PCM 音量保留当前静音状态。
 已装好配套 Studio、Agent 和 D1 v3 档案的设备，可以直接在仓库或包内运行
 `sudo bash install.sh --prepare-audio` 补装音频。
 
+新板可选用 Orange Pi Zero 3W 的 Armbian 26.11.3 Trixie minimal（vendor 6.6.98）。
+该版本的原始镜像包含匹配的内核头文件、`Module.symvers`、编译器和 ALSA 工具。
+在这个系统上，单独安装扬声器可运行 `sudo bash install.sh --prepare-audio --offline`。
+[下载对应镜像](https://dl.armbian.com/orangepizero3w/archive/Armbian_26.11.3_Orangepizero3w_trixie_vendor_6.6.98_minimal.img.xz) · [核对压缩包 SHA-256](https://dl.armbian.com/orangepizero3w/archive/Armbian_26.11.3_Orangepizero3w_trixie_vendor_6.6.98_minimal.img.xz.sha)
+
 安装器校验随附的 codec 源码，使用当前内核对应的 headers 编译模块，并将音频
 overlay 加入现有启动配置。首次安装缺少系统依赖时需要可用的 Armbian 软件源，或预先
 安装与运行内核软件包版本一致的 headers、编译工具、设备树工具和 alsa-utils。以实测的
@@ -34,6 +39,11 @@ Armbian `26.11.3` 为例，如软件源已下架该版本且设备也没有对�
 `sudo bash install.sh --rollback-audio`，随后按相同方式重启主控。
 
 ### 实机记录
+
+另外用上述官方原版镜像完成了离板检查。压缩包 SHA-256 为
+`29a1cef22a0ccee24bfe1e466c7f1aef4b29e1910e99d32b35359ea27c230756`。
+音频 overlay 与其中的 Zero 3W 设备树合并后，出现 `aic3104` 声卡和 I²C `codec@18`，
+I²S0 已启用，UART0 状态与合并前一致。
 
 2026-12-06 已在一台 Orange Pi Zero 3W 上完成配套部署。内核与 headers 均为 Armbian
 软件包 26.11.3，两个模块在板上构建并加载。主控重新上电后，ALSA 同时枚举 HDMI 和
