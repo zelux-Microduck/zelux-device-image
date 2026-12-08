@@ -3,4 +3,4 @@
 # This script delegates to the versioned fanctl under /opt/zelux/current/software/zelux-fan/
 set -euo pipefail
 
-exec /opt/zelux/current/software/zelux-fan/fanctl "$@"
+exec /opt/zelux/current/software/zelux-fan/fanctl --config /etc/zelux/zelux.toml "$@"

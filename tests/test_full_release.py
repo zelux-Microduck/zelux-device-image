@@ -121,6 +121,16 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             release.verify_full(self.components)
 
+    def test_fan_probe_is_required_from_image_1_4(self):
+        original = self.lock.read_text()
+        self.lock.write_text('image: 1.3.3\n' + original)
+        release.verify_full(self.components)
+        self.lock.write_text('image: 1.4.0\n' + original)
+        with self.assertRaisesRegex(ValueError, 'incomplete'):
+            release.verify_full(self.components)
+        (self.components / 'software/zelux-fan/pwm_runtime.py').write_text('# fixture')
+        release.verify_full(self.components)
+
     def test_template_sets_all_models_but_preserves_wiring_and_calibration(self):
         config = tomllib.loads(release.policy_template(self.template))
         before = tomllib.loads(self.template)

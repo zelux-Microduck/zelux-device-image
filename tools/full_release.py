@@ -201,6 +201,8 @@ def verify_full(components):
         raise ValueError('standard release requires all default policies; policies=none is development-only')
     required = ['software/zeluxd/app.py', 'software/web/index.html', 'software/zelux_drivers/__init__.py',
                 'software/zelux-fan/fanctl', 'software/requirements.txt']
+    if image and tuple(map(int, image.groups())) >= (1, 4):
+        required.append('software/zelux-fan/pwm_runtime.py')
     if any(not (components / name).is_file() for name in required):
         raise ValueError('incomplete runtime software components')
     wheels = components / 'wheels'

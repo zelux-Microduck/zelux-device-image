@@ -19,8 +19,8 @@ fi
 [ -d "$AGENT/software/zeluxd" ] || { echo "Agent 无效：$AGENT" >&2; exit 1; }
 [ -f "$STUDIO/index.html" ] || { echo "Studio 无效：$STUDIO" >&2; exit 1; }
 [ -d "$DRIVERS/src/zelux_drivers" ] || { echo "Drivers 无效：$DRIVERS" >&2; exit 1; }
-# fanctl is a single Python script (no .py extension for direct execution)
 [ -f "$FAN" ] || { echo "Fan 无效：$FAN (expected fanctl Python script)" >&2; exit 1; }
+[ -f "$(dirname -- "$FAN")/pwm_runtime.py" ] || { echo "Fan 缺少 pwm_runtime.py" >&2; exit 1; }
 case "$(cd -- "$(dirname -- "$OUTPUT")" && pwd -P)/$(basename -- "$OUTPUT")" in
     "$REPO_ROOT"/*) ;;
     *) echo "OUTPUT 必须在镜像仓库内" >&2; exit 1 ;;
@@ -35,9 +35,10 @@ cp -a "$DRIVERS/src/zelux_drivers" "$OUTPUT/software/zelux_drivers"
 mkdir -p "$OUTPUT/software/web"
 tar -C "$STUDIO" --exclude=.git --exclude=.codegraph --exclude=node_modules -cf - . | tar -C "$OUTPUT/software/web" -xf -
 rm -rf --one-file-system -- "$OUTPUT/software/web/.git"
-# Install canonical fanctl script (single Python file) into zelux-fan component
+# The fan daemon and the overlay helper share the same read-only PWM probe.
 mkdir -p "$OUTPUT/software/zelux-fan"
 cp "$FAN" "$OUTPUT/software/zelux-fan/fanctl"
+cp "$(dirname -- "$FAN")/pwm_runtime.py" "$OUTPUT/software/zelux-fan/"
 chmod +x "$OUTPUT/software/zelux-fan/fanctl"
 # Install systemd service units (canonical source for Device Image build)
 mkdir -p "$OUTPUT/software/systemd"

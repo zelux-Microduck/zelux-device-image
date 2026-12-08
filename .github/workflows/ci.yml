@@ -14,7 +14,11 @@ jobs:
       - name: Install schema validator and pinned protocol fixtures
         run: |
           python -m pip install jsonschema==4.23.0
-          python -c "import json, subprocess; from pathlib import Path; pin=json.loads(Path('release/sources.lock.json').read_text())['sources']['protocol']; subprocess.run(['git','clone','--no-checkout','https://github.com/zelux-Microduck/zelux-protocol.git','../zelux-protocol'],check=True); subprocess.run(['git','-C','../zelux-protocol','checkout','--detach',pin],check=True)"
+          for component in protocol fan; do
+            pin=$(python -c 'import json,sys; print(json.load(open("release/sources.lock.json"))["sources"][sys.argv[1]])' "$component")
+            git clone --no-checkout "https://github.com/zelux-Microduck/zelux-$component.git" "../zelux-$component"
+            git -C "../zelux-$component" checkout --detach "$pin"
+          done
       - run: python tools/validate-lock.py
       - run: bash -n build-image.sh build-from-armbian.sh install.sh tools/assemble-components.sh tools/build-pwm-overlays.sh
       - name: Run image helper and overlay packaging tests

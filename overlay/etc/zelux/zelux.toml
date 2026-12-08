@@ -51,32 +51,13 @@ socket = "/run/zelux/fan.sock"
 socket_group = "zelux"
 # 25 kHz：40000 ns 周期。Feetech 舵机对低频 PWM 很敏感，别乱改
 period_ns = 40000
-# fanctl 启动时先给的安全风速。zeluxd 起来后会按温度曲线接管。
+# 已启用实例的默认占空比；zelux-fand 在自动模式下执行温控曲线。
 default_pct = 60
 # Persistent inventory for fan migration (migrates fan.channel records on first run)
 inventory_file = "/var/lib/zelux-fan/inventory.json"
 
-# 风扇 1：PWM14 / GPIO3_C4（全局 116），没有测速线
-# [[fan.channel]]
-# name = "顶部风扇"
-# pwm = 14
-# gpio = 116
-# tach = 0
-# sysfs 里通道号是 chip 内偏移，不是全局号。
-# TODO 真机确认：RK3566 一般 4 通道/chip，pwm14 → pwmchip3 的 pwm2。
-# 不确定就把 chip 和 channel 都写 -1，让 fanctl 只找内核已经导出的通道（不 export，绝对不会动错脚）。
-# chip = 3
-# channel = 2
-
-# 风扇 2：PWM12 / GPIO4_C6（全局 149，接口丝印 GPIO4_C6/PIN_24）+ 测速 GPIO150
-# [[fan.channel]]
-# name = "主板散热"
-# pwm = 12
-# gpio = 149
-# tach = 150
-# TODO 真机确认：pwm12 → pwmchip3 的 pwm0
-# chip = 3
-# channel = 0
+# 已挂载 HAT 的风扇在 Studio 选择逻辑接口；板上服务核对实际 PWM 控制器。
+# 升级前已配置的直连风扇保留自己的清单及电气参数。
 
 [wifi]
 # 兜底热点：30 秒内没连上任何已知 WiFi 就开它（NetworkManager 的 shared 模式，192.168.4.1）

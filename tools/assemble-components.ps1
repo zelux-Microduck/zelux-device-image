@@ -25,6 +25,7 @@ Copy-Item -Path (Join-Path $agentRoot 'software\*') -Destination (Join-Path $out
 Copy-Item -LiteralPath (Join-Path $driversRoot 'src\zelux_drivers') -Destination (Join-Path $outputRoot 'software') -Recurse
 New-Item -ItemType Directory -Path (Join-Path $outputRoot 'software\zelux-fan') -Force | Out-Null
 Copy-Item -LiteralPath (Join-Path $repoRoot '..\zelux-fan\fanctl') -Destination (Join-Path $outputRoot 'software\zelux-fan\fanctl')
+Copy-Item -LiteralPath (Join-Path $repoRoot '..\zelux-fan\pwm_runtime.py') -Destination (Join-Path $outputRoot 'software\zelux-fan\pwm_runtime.py')
 New-Item -ItemType Directory -Path (Join-Path $outputRoot 'software\systemd') -Force | Out-Null
 Copy-Item -Path (Join-Path $repoRoot 'overlay\etc\systemd\system\*.service') -Destination (Join-Path $outputRoot 'software\systemd') -Force
 New-Item -ItemType Directory -Path (Join-Path $outputRoot 'software\web') -Force | Out-Null

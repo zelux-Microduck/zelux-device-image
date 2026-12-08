@@ -37,6 +37,8 @@ def main():
         [sys.executable, "-m", "unittest", "discover", "-s", "zelux-device-drivers/tests", "-p", "test_fan.py", "-q"],
         [sys.executable, "zelux-device-image/tools/validate-linux-payload.py"],
         [sys.executable, "zelux-protocol/tools/validate.py", "--schemas"],
+        [sys.executable, "zelux-protocol/tools/test_hat_schema.py"],
+        ["bash", "zelux-device-image/tests/test-fan-canonical.sh"],
     ]
     commands += [["node", str(path.relative_to(workspace))] for path in sorted((workspace / "zelux-studio/tools").glob("test-*.mjs"))]
     commands += [["bash", "-n", str(path.relative_to(workspace))] for path in (

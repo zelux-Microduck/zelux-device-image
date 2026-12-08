@@ -131,11 +131,12 @@ if [ ! -f "$LOCK" ]; then
     echo "ERROR: components.lock.yaml not found"
     errors=$((errors + 1))
 else
-    if ! grep -q '^fan: local-snapshot$' "$LOCK"; then
+    fan_version=$(sed -n 's/^version: //p' "$REPO_ROOT/../zelux-fan/VERSION" | tr -d '\r')
+    if [ -z "$fan_version" ] || ! grep -Fxq "fan: $fan_version" "$LOCK"; then
         echo "ERROR: components.lock.yaml missing fan entry or has wrong format"
         errors=$((errors + 1))
     else
-        echo "PASS: components.lock.yaml has fan: local-snapshot"
+        echo "PASS: components.lock.yaml matches fan component version"
     fi
 fi
 
