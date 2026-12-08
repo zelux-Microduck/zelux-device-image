@@ -13,7 +13,6 @@ CONFIG = Path("/etc/zelux/zelux.toml")
 PROFILES = Path("/usr/share/zelux")
 STATUS = Path("/run/zelux-hat-audio/status.json")
 OFFLINE = Path("/etc/zelux/d1-audio-offline")
-D1 = "elec-rpi-robot-hat-d1"
 
 
 def topology_path():
@@ -46,17 +45,17 @@ def selected_board():
         stored = read_applied(topology_path())
     except FileNotFoundError:
         return None
-    if not isinstance(stored, dict) or stored.get("board_id") != "orangepi-zero3w":
+    if not isinstance(stored, dict):
         return None
     hats = stored.get("hats")
-    if not isinstance(hats, list) or len(hats) != 1 or not isinstance(hats[0], dict) or hats[0].get("profile_id") != D1:
+    if not isinstance(hats, list) or len(hats) != 1 or not isinstance(hats[0], dict):
         return None
     board = catalog.detect_board(PROFILES / "boards")
-    if (board["id"] != "orangepi-zero3w" or board["state"] not in ("recognized", "acceptance_pending")
-            or stored.get("board_fingerprint") != board["fingerprint"]):
+    if stored.get("board_id") != board["id"] or stored.get("board_fingerprint") != board["fingerprint"]:
         return None
     profiles = catalog.hat_catalog(PROFILES / "hats")
-    if not any(profile["id"] == D1 and profile.get("speaker") for profile in profiles):
+    profile = next((item for item in profiles if item["id"] == hats[0].get("profile_id")), None)
+    if catalog.speaker_driver_id(board, profile) != catalog.D1_AIC3104_DRIVER:
         return None
     topology = {key: stored.get(key) for key in ("schema", "hats", "bindings")}
     catalog.resolve_topology(board, profiles, topology)

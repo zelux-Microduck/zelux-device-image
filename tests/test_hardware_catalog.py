@@ -53,6 +53,15 @@ class HardwareCatalogTests(unittest.TestCase):
             catalog.require_board(self.detect())
         self.assertEqual(catalog.detect_board(self.profiles, self.root, check_selection=False)["id"], "orangepi-zero3w")
 
+    def test_speaker_driver_requires_a_supported_board_and_hat(self):
+        profile, = catalog.hat_catalog(ROOT / "profiles/hats")
+        board = self.detect()
+        self.assertEqual(catalog.speaker_driver_id(board, profile), "zelux.speaker.aic3104")
+        for unsupported in (None, {**profile, "speaker": {}}, {**profile, "id": "another-hat"}):
+            self.assertIsNone(catalog.speaker_driver_id(board, unsupported))
+        self.assertIsNone(catalog.speaker_driver_id({**board, "state": "identity_mismatch"}, profile))
+        self.assertIsNone(catalog.speaker_driver_id(self.detect(b"radxa,zero3\0"), profile))
+
     def test_d1_routes_are_board_specific_and_contain_no_linux_numbers(self):
         hats = catalog.hat_catalog(ROOT / "profiles/hats")
         self.assertEqual([h["model"] for h in hats], ["D1"])

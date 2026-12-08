@@ -76,6 +76,18 @@ def hat_catalog(directory):
     return profiles
 
 
+D1_AIC3104_DRIVER = "zelux.speaker.aic3104"
+
+
+def speaker_driver_id(board, profile):
+    """Resolve a detected board and a catalog HAT profile to a supported speaker driver."""
+    if (board.get("state") in ("recognized", "acceptance_pending") and board.get("id") == "orangepi-zero3w"
+            and profile and profile.get("id") == "elec-rpi-robot-hat-d1"
+            and profile.get("speaker", {}).get("codec") == "tlv320aic3104"):
+        return D1_AIC3104_DRIVER
+    return None
+
+
 def runtime_route(route, pins, root=Path("/")):
     pin = next((p for p in pins if p.get("id") == route["pwm_pin_id"]), None)
     if not pin or pin.get("ready") is not True:

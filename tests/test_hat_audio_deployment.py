@@ -35,7 +35,7 @@ class HatDeploymentTests(unittest.TestCase):
         self.enterContext(patch.object(hats.catalog, "detect_board", return_value=self.board))
         self.data = {"schema": "zelux.hardware-topology/v1", "board_id": self.board["id"],
                      "board_fingerprint": self.board["fingerprint"], "bindings": [], "hats": [
-                         {"id": "hat-1", "profile_id": hats.D1,
+                         {"id": "hat-1", "profile_id": "elec-rpi-robot-hat-d1",
                           "upstream": {"board_header": "main-40pin", "wiring": "standard"}}]}
         self.deploy = Mock()
 
