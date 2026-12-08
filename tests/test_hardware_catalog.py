@@ -169,6 +169,23 @@ class HardwareCatalogTests(unittest.TestCase):
         with self.assertRaises(jsonschema.ValidationError):
             validator.validate({"module": "hardware", "op": "preview", "request": {"topology": bad}})
 
+    def test_runtime_route_uses_physical_tach_header_and_requires_unique_pwm(self):
+        hats = catalog.hat_catalog(ROOT / "profiles/hats")
+        route, = catalog.resolve_topology(self.detect(b"radxa,zero-3w\0"), hats, topology(True))
+        chip = self.root / "sys/class/gpio/gpiochip200"
+        chip.mkdir(parents=True)
+        for field, value in (("label", "gpio4"), ("base", "200"), ("ngpio", "32")):
+            (chip / field).write_text(value)
+        pin = {"id": route["pwm_pin_id"], "pin": 21, "ready": True, "chip": 3, "channel": 0}
+        tach = {"id": "board-alternate-output", "pin": 24, "ready": False}
+        runtime = catalog.runtime_route(route, [pin, tach], self.root)
+        self.assertEqual(runtime["pwm"], {"chip": 3, "channel": 0})
+        self.assertEqual(runtime["tach_gpio"], 222)
+        self.assertEqual(runtime["tach_pwm_pin_ids"], ["board-alternate-output"])
+        for invalid in ([pin, pin], [{**pin, "chip": None}], [{**pin, "channel": False}]):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                catalog.runtime_route(route, invalid, self.root)
+
     def test_installer_live_detection_cannot_be_overridden(self):
         spec = importlib.util.spec_from_file_location("board_install_test", ROOT / "overlay/usr/local/lib/zelux/board_profile.py")
         board = importlib.util.module_from_spec(spec); spec.loader.exec_module(board)

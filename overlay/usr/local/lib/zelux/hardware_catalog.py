@@ -89,25 +89,33 @@ def speaker_driver_id(board, profile):
 
 
 def runtime_route(route, pins, root=Path("/")):
-    pin = next((p for p in pins if p.get("id") == route["pwm_pin_id"]), None)
-    if not pin or pin.get("ready") is not True:
+    matches = [p for p in pins if p.get("id") == route["pwm_pin_id"]]
+    if len(matches) != 1 or matches[0].get("ready") is not True:
         raise ValueError(f"{route['connector']} PWM 尚未就绪；先预览设备树配置，重启后重新验证")
+    pin = matches[0]
+    if any(type(pin.get(k)) is not int or not 0 <= pin[k] <= 255 for k in ("chip", "channel")):
+        raise ValueError(f"{route['connector']} PWM 控制器或通道无效")
     gpio = None
+    tach_pin_ids = []
     if route["tach"]:
         tach = route["tach_mapping"]
         assert_gpio_mux_free(tach, root)
+        tach_header = route["signals"]["tach"]["header_pin"]
+        tach_pin_ids = [p["id"] for p in pins if p.get("pin") == tach_header]
         matches = []
         for chip in (Path(root) / "sys/class/gpio").glob("gpiochip*"):
             try:
-                if (chip / "label").read_text().strip() == tach["gpio_chip_label"] and int((chip / "ngpio").read_text()) > tach["gpio_offset"]:
-                    matches.append(int((chip / "base").read_text()) + tach["gpio_offset"])
+                base = int((chip / "base").read_text())
+                if (base >= 0 and (chip / "label").read_text().strip() == tach["gpio_chip_label"]
+                        and 0 <= tach["gpio_offset"] < int((chip / "ngpio").read_text())):
+                    matches.append(base + tach["gpio_offset"])
             except (OSError, ValueError):
                 continue
         if len(matches) != 1:
             raise ValueError(f"{route['connector']} FG GPIO 控制器尚未唯一核实，可先不配置测速")
         gpio = matches[0]
-    return {"pwm": {"chip": pin["chip"], "channel": pin["channel"], "pin_id": pin["id"]},
-            "pwm_pin": pin["id"], "tach_gpio": gpio}
+    return {"pwm": {"chip": pin["chip"], "channel": pin["channel"]},
+            "pwm_pin": pin["id"], "tach_gpio": gpio, "tach_pwm_pin_ids": tach_pin_ids}
 
 
 def assert_gpio_mux_free(mapping, root):
@@ -148,7 +156,7 @@ def assert_gpio_mux_free(mapping, root):
         if len(raw) % 4:
             raise ValueError("无法核验 FG pinctrl 引用")
         if any(raw[i:i+4] in groups for i in range(0, len(raw), 4)):
-            raise ValueError("J7 FG 引脚已被启用的设备树节点占用：" + str(node.relative_to(tree)))
+            raise ValueError("FG 引脚已被启用的设备树节点占用：" + str(node.relative_to(tree)))
 
 
 def resolve_topology(board, hats, topology):
@@ -172,8 +180,8 @@ def resolve_topology(board, hats, topology):
             raise ValueError("invalid HAT instance")
         if "name" in item and (not isinstance(item["name"], str) or not 1 <= len(item["name"]) <= 64):
             raise ValueError("invalid HAT display name")
-        if item["id"] in instances or item["profile_id"] not in profiles:
-            raise ValueError("未知或重复 HAT；C1 尚未提供")
+        if not identifier(item["profile_id"]) or item["id"] in instances or item["profile_id"] not in profiles:
+            raise ValueError("未知或重复 HAT，请从已安装的档案中选择")
         if item["upstream"] != {"board_header": "main-40pin", "wiring": "standard"}:
             raise ValueError("首期仅支持标准排针连接；自定义飞线尚未适配")
         instances[item["id"]] = profiles[item["profile_id"]]
@@ -181,8 +189,9 @@ def resolve_topology(board, hats, topology):
     for binding in bindings:
         if not isinstance(binding, dict) or set(binding) != {"device_id", "hat_id", "connector", "usage", "tach"}:
             raise ValueError("invalid connector binding")
-        if not identifier(binding["device_id"]) or type(binding["tach"]) is not bool:
-            raise ValueError("invalid fan id or tach selection")
+        if (not all(identifier(binding[k]) for k in ("device_id", "hat_id", "connector", "usage"))
+                or type(binding["tach"]) is not bool):
+            raise ValueError("invalid connector binding")
         profile = instances.get(binding["hat_id"])
         connector = profile.get("connectors", {}).get(binding["connector"]) if profile else None
         if not connector:

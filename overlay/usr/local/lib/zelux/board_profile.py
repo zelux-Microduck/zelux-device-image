@@ -256,6 +256,7 @@ def runtime_env(data):
         "ZELUX_MODE": "linux",
         "ZELUX_BOARD_ID": data["id"],
         "ZELUX_BOARD_NAME": data["name"],
+        "ZELUX_PWM_SETUP_PROFILE": data.get("pwm_setup") or "",
         "ZELUX_SERVO_PORT": data["settings"]["servo_port"],
         "ZELUX_I2C_BUS": str(data["settings"]["i2c_bus"] if data["settings"]["i2c_bus"] is not None else -1),
     }

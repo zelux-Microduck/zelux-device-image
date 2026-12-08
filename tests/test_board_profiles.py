@@ -47,6 +47,7 @@ class BoardProfileTests(unittest.TestCase):
         self.assertIsNone(data["pwm_setup"])
         self.assertFalse(data["legacy_wifi_recovery"])
         self.assertEqual(board.runtime_env(data)["ZELUX_I2C_BUS"], "-1")
+        self.assertEqual(board.runtime_env(data)["ZELUX_PWM_SETUP_PROFILE"], "")
 
     def test_radxa_detection_and_identity_rejection(self):
         tree = self.root / "proc/device-tree"
@@ -56,6 +57,7 @@ class BoardProfileTests(unittest.TestCase):
         (self.root / "proc/cmdline").write_text("console=ttyFIQ0,1500000 console=tty1")
         data = self.resolve("auto", check_identity=True)
         self.assertEqual(data["id"], "radxa-zero3w")
+        self.assertEqual(board.runtime_env(data)["ZELUX_PWM_SETUP_PROFILE"], "radxa-zero3-armbian-rk35xx-pwm.v1")
         self.assertEqual(data["settings"], {"servo_port": "/dev/ttyS2", "i2c_bus": 3})
         (tree / "model").write_bytes(b"Radxa ZERO 3E\0")
         with self.assertRaises(ValueError):
