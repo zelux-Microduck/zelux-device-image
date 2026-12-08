@@ -132,7 +132,8 @@ if [ ! -f "$LOCK" ]; then
     errors=$((errors + 1))
 else
     fan_version=$(sed -n 's/^version: //p' "$REPO_ROOT/../zelux-fan/VERSION" | tr -d '\r')
-    if [ -z "$fan_version" ] || ! grep -Fxq "fan: $fan_version" "$LOCK"; then
+    locked_fan=$(sed -n 's/^fan: //p' "$LOCK" | tr -d '\r')
+    if [ -z "$fan_version" ] || [ "$locked_fan" != "$fan_version" ]; then
         echo "ERROR: components.lock.yaml missing fan entry or has wrong format"
         errors=$((errors + 1))
     else
