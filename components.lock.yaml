@@ -1,13 +1,13 @@
 schema: zelux.components-lock/v1
-image: 1.2.1
+image: 1.2.2
 protocol: 1.10.0
-studio: 1.6.1
-agent: 1.10.0
-drivers: 1.7.0
+studio: 1.6.2
+agent: 1.10.1
+drivers: 1.7.1
 # Independently cross-built robotd delivery; no robotd source is owned here.
 fan: 1.2.0
-robotd: 0.15.0+api46.20261202.r4
-robotd_manifest_sha256: f4c42b1d02f082d8edbec16ef4ed0ad17c01b68bdf7548acac4a3953f42e695d
+robotd: 0.15.0+api46.20261208.r3
+robotd_manifest_sha256: 81207b6e4a1af074b12ecac77dc0496def4aec72ec5ebd1ef07f832a236b3cf3
 # Optional model candidate. assemble-components pins its own manifest when supplied.
 # none is explicit: never download, select or enable a policy implicitly.
 policies: none
