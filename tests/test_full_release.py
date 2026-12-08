@@ -64,7 +64,7 @@ class ReleaseTests(unittest.TestCase):
                          '[safety]\nlimp_fall=true\n[control]\nhz=50\n')
         (self.runtime / 'config/robotd.toml').write_text(release.policy_template(self.template))
         meta = json.loads((self.runtime / robot.MANIFEST).read_text())
-        meta.update(api_version=46, execution_profiles=['hd1910-skills-v1'], files=robot.files(self.runtime))
+        meta.update(api_version=47, execution_profiles=['hd1910-skills-v1'], files=robot.files(self.runtime))
         (self.runtime / robot.MANIFEST).write_text(json.dumps(meta))
         self.lock = self.components / 'components.lock.yaml'
         self.lock.write_text('robotd: 1.2.3\nrobotd_manifest_sha256: ' + robot.digest(self.runtime / robot.MANIFEST) + '\npolicies: none\n')
@@ -97,6 +97,19 @@ class ReleaseTests(unittest.TestCase):
             path.write_text(json.dumps(candidate))
             with self.assertRaises(ValueError):
                 release.read_sources(path)
+
+    def test_older_image_can_verify_api46_but_new_image_requires_profiles(self):
+        manifest = self.runtime / robot.MANIFEST
+        old_hash = robot.digest(manifest)
+        data = json.loads(manifest.read_text())
+        data['api_version'] = 46
+        manifest.write_text(json.dumps(data))
+        lock = self.lock.read_text().replace(old_hash, robot.digest(manifest))
+        self.lock.write_text('image: 1.2.2\n' + lock)
+        release.verify_full(self.components)
+        self.lock.write_text('image: 1.3.0\n' + lock)
+        with self.assertRaisesRegex(ValueError, 'API47'):
+            release.verify_full(self.components)
 
     def test_full_release_requires_models_and_wheels(self):
         self.assertEqual(release.verify_full(self.components)['profile'], 'hd1910-skills-v1')

@@ -191,8 +191,11 @@ def build_runtime(source, wheel, output, inputs):
 def verify_full(components):
     lock = components / 'components.lock.yaml'
     runtime = robot.locked(components / 'robotd', lock)
-    if runtime.get('api_version', 0) < 46:
-        raise ValueError('standard runtime requires the Studio servo-configuration API46 contract')
+    image = re.search(r'^image:[ \t]*(\d+)\.(\d+)\.', lock.read_text('utf-8'), re.MULTILINE)
+    # Historical packages can still be verified and rolled back with this tool.
+    required_api = 46 if image and tuple(map(int, image.groups())) < (1, 3) else 47
+    if runtime.get('api_version', 0) < required_api:
+        raise ValueError(f'standard image requires robotd servo maintenance API{required_api} or newer')
     meta = policy.verified(components / 'policies', lock, components / 'robotd')
     if meta is None or meta['profile'] != 'hd1910-skills-v1':
         raise ValueError('standard release requires all default policies; policies=none is development-only')
@@ -313,6 +316,9 @@ def build(work, inputs):
         '--abi', 'cp313', '--abi', 'abi3', '--abi', 'none', '-r', ROOT / 'release/requirements-runtime.lock', '-d', wheels)
     shutil.copyfile(ROOT / 'release/requirements-runtime.lock', components / 'software/requirements.txt')
     verify_full(components)
+    run(sys.executable, ROOT / 'tests/servo_maintenance_e2e.py', '--robotd', runtime / 'bin/robotd',
+        env=dict(os.environ, PYTHONPATH=str(components / 'software'), PYTHONDONTWRITEBYTECODE='1',
+                 ORT_DYLIB_PATH=str(runtime / 'lib/libonnxruntime.so')))
     # Real C API inference against every shipped model, with no bus access.
     model_root = work / 'preflight-models'
     model_root.mkdir()
