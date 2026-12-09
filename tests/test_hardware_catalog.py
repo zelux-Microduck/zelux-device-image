@@ -93,6 +93,17 @@ class HardwareCatalogTests(unittest.TestCase):
         self.assertNotIn("pwmchip", text)
         self.assertNotIn("GPIO150", text)
 
+    def test_orangepi_d1_fan_choices_match_mapped_connectors(self):
+        board = self.detect()
+        hats = catalog.hat_catalog(ROOT / "profiles/hats")
+        choices = hats[0]["fan_ports_by_board"][board["id"]]
+        self.assertEqual(set(choices), {"J6", "J7"})
+        for port in choices:
+            route, = catalog.resolve_topology(board, hats, topology(True, port))
+            self.assertEqual(route["connector"], port)
+        self.assertIn("对调", choices["J6"])
+        self.assertIn("MCLK0", choices["J7"])
+
     def test_j6_uses_swapped_pwm_and_fg_and_requires_host_mapping(self):
         hats = catalog.hat_catalog(ROOT / "profiles/hats")
         route, = catalog.resolve_topology(self.detect(), hats, topology(True, "J6"))
@@ -158,6 +169,7 @@ class HardwareCatalogTests(unittest.TestCase):
         legacy = copy.deepcopy(profile)
         legacy["version"] = 1
         legacy.pop("speaker")
+        legacy.pop("fan_ports_by_board")
         legacy["connectors"] = {"J7": legacy["connectors"]["J7"]}
         jsonschema.validate(legacy, schema)
         legacy["version"] = 2

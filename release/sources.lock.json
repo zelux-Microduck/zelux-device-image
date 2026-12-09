@@ -3,8 +3,8 @@
   "target": "debian13-arm64",
   "robotd_version": "0.15.0+api47.20261209.r3",
   "sources": {
-    "protocol": "d6c41d5235422277f1f4a16dfe92d969a99572e1",
-    "studio": "8593eb2e8e3bfee67708adef0718104bfde9eba6",
+    "protocol": "99aeae80f71c006bd2774d5c0e9fa94fd2c7643d",
+    "studio": "7fe85d7c654523e55f0e73a468a883a835a74536",
     "device-agent": "ae2fc5f2022e24b75f36fb40b94ba2967d17385f",
     "device-drivers": "d919cc3a839d607f29758f8b1493918a2cb4b2bd",
     "fan": "bc08f5a57a9746771dea229999da2a322d43910c",
