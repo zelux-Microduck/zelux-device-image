@@ -393,8 +393,8 @@ def main():
         if any(value for key, value in vars(args).items() if key != "applied_hat"):
             parser.error("--applied-hat runs only as the HAT deployment service")
         sys.path.insert(0, "/usr/local/lib/zelux")
-        from hat_audio_deployment import reconcile
-        return reconcile(prepare_applied, atomic_write)
+        from hat_audio_deployment import main as prepare_mounted_audio
+        return prepare_mounted_audio()
     check_board()
     if args.dry_run:
         return rollback(True) if args.rollback else prepare(True, args.no_deps)

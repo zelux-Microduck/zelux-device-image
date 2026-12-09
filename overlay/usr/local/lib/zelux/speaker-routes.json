@@ -1,0 +1,10 @@
+{
+  "orangepi-zero3w": {
+    "elec-rpi-robot-hat-d1": {
+      "driver_id": "zelux.speaker.aic3104",
+      "deployment_id": "orangepi-d1-aic3104",
+      "speaker_sha256": "830bfce347f797072a086be4742111f76460fa88d3dbd7caa30835879ecb3956",
+      "legacy_status_fingerprint": "3eda49811233e1103727001a532d2b11f3162671cd5bddf03545dc45d1b147ff"
+    }
+  }
+}

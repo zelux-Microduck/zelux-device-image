@@ -1,10 +1,10 @@
 [Unit]
-Description=Prepare audio for the mounted D1 HAT
+Description=Prepare audio for the mounted HAT
 After=systemd-tmpfiles-setup.service zelux-d1-audio.service network.target
 
 [Service]
 Type=exec
-ExecStart=/usr/bin/python3 -I /usr/share/zelux/d1-audio/tools/install-orangepi-audio.py --applied-hat
+ExecStart=/usr/bin/python3 -I /usr/local/lib/zelux/hat_audio_deployment.py
 Environment=DEBIAN_FRONTEND=noninteractive
 PrivateTmp=yes
 

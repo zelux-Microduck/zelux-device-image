@@ -120,6 +120,7 @@ class OfflinePackageTests(unittest.TestCase):
             f"{package_name}/tools/install-orangepi-audio.py",
             f"{package_name}/tools/stage-d1-audio.py",
             f"{package_name}/overlay/usr/local/lib/zelux/hat_audio_deployment.py",
+            f"{package_name}/overlay/usr/local/lib/zelux/speaker-routes.json",
             f"{package_name}/overlay/etc/systemd/system/zelux-hat-audio.service",
             f"{package_name}/overlay/etc/systemd/system/zelux-hat-audio.path",
             f"{package_name}/tools/prepare-orangepi-audio.py",

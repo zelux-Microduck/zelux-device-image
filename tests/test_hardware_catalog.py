@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("hardware_catalog_test", ROOT / "overlay/usr/local/lib/zelux/hardware_catalog.py")
@@ -79,6 +80,68 @@ class HardwareCatalogTests(unittest.TestCase):
             self.assertIsNone(catalog.speaker_driver_id(board, unsupported))
         self.assertIsNone(catalog.speaker_driver_id({**board, "state": "identity_mismatch"}, profile))
         self.assertIsNone(catalog.speaker_driver_id(self.detect(b"radxa,zero3\0"), profile))
+
+    def test_applied_speaker_preserves_legacy_status_and_ignores_fan_and_name_edits(self):
+        board = self.detect()
+        profile, = catalog.hat_catalog(ROOT / "profiles/hats")
+        stored = dict(topology(), board_id=board["id"], board_fingerprint=board["fingerprint"])
+        route = catalog.resolve_applied_speaker(board, [profile], stored)
+        self.assertEqual((route["driver_id"], route["deployment_id"], route["accepts_legacy_status"]),
+                         ("zelux.speaker.aic3104", "orangepi-d1-aic3104", True))
+        stored["hats"][0]["name"] = "Robot"
+        stored["bindings"][0]["connector"] = "removed-fan-port"
+        self.assertEqual(catalog.resolve_applied_speaker(board, [{**profile, "version": 3}], stored), route)
+        without_speaker = {k: v for k, v in profile.items() if k != "speaker"}
+        self.assertIsNone(catalog.resolve_applied_speaker(board, [without_speaker], stored))
+        self.assertIsNone(catalog.resolve_applied_speaker(board, [profile], {**stored, "hats": []}))
+
+    def test_applied_speaker_checks_mount_board_fingerprint_and_physical_wiring(self):
+        board = self.detect()
+        profile, = catalog.hat_catalog(ROOT / "profiles/hats")
+        stored = dict(topology(), board_id=board["id"], board_fingerprint=board["fingerprint"])
+        for key in ("board_id", "board_fingerprint", "schema", "hats"):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                catalog.resolve_applied_speaker(board, [profile], {**stored, key: "changed"})
+        changed = copy.deepcopy(profile)
+        changed["speaker"]["i2s"]["host_out"] = 38
+        with self.assertRaisesRegex(ValueError, "接线"):
+            catalog.resolve_applied_speaker(board, [changed], stored)
+        stored["hats"][0]["upstream"]["wiring"] = "custom"
+        with self.assertRaisesRegex(ValueError, "标准排针"):
+            catalog.resolve_applied_speaker(board, [profile], stored)
+
+    def test_second_speaker_uses_only_the_installed_route_and_invalidates_changed_receipts(self):
+        board = {**self.detect(), "id": "fixture-board"}
+        profile = {"id": "other-hat", "speaker": {"codec": "fixture", "output": "line"}}
+        stored = dict(topology(), board_id=board["id"], board_fingerprint=board["fingerprint"])
+        stored["hats"][0]["profile_id"] = profile["id"]
+        # User-editable state cannot select a driver or privileged deployment.
+        stored.update(driver_id="zelux.speaker.other", deployment_id="untrusted")
+        entry = {"driver_id": "zelux.speaker.fixture", "deployment_id": None,
+                 "speaker_sha256": catalog.fingerprint(profile["speaker"])}
+        routes_file = self.root / "speaker-routes.json"
+        def save():
+            routes_file.write_text(json.dumps({board["id"]: {profile["id"]: entry}}), encoding="utf-8")
+        save()
+        with patch.object(catalog, "SPEAKER_ROUTES", routes_file):
+            route = catalog.resolve_applied_speaker(board, [profile], stored)
+            self.assertEqual((route["driver_id"], route["deployment_id"], route["accepts_legacy_status"]),
+                             ("zelux.speaker.fixture", None, False))
+            self.assertIsNone(catalog.speaker_driver_id(board, profile))
+            entry["driver_id"] = catalog.D1_AIC3104_DRIVER
+            save()
+            self.assertIsNone(catalog.speaker_driver_id(board, profile))
+            entry["deployment_id"] = "fixture-setup"
+            save()
+            self.assertNotEqual(catalog.resolve_applied_speaker(board, [profile], stored)["route_fingerprint"],
+                                route["route_fingerprint"])
+            entry["deployment_id"] = "/usr/bin/some-tool"
+            save()
+            with self.assertRaisesRegex(ValueError, "部署标识无效"):
+                catalog.resolve_applied_speaker(board, [profile], stored)
+            routes_file.unlink()
+            with self.assertRaisesRegex(ValueError, "无法读取"):
+                catalog.resolve_applied_speaker(board, [profile], stored)
 
     def test_d1_routes_are_board_specific_and_contain_no_linux_numbers(self):
         hats = catalog.hat_catalog(ROOT / "profiles/hats")

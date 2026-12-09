@@ -2,17 +2,28 @@
 import json
 import os
 from pathlib import Path
+import runpy
 import stat
 import subprocess
+import sys
+import tempfile
 import tomllib
 
+if __name__ == "__main__":
+    # The systemd unit runs Python in isolated mode.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hardware_catalog as catalog
 
 
 CONFIG = Path("/etc/zelux/zelux.toml")
 PROFILES = Path("/usr/share/zelux")
 STATUS = Path("/run/zelux-hat-audio/status.json")
-OFFLINE = Path("/etc/zelux/d1-audio-offline")
+# Privileged code and offline policy are installed by the image. The catalog
+# selects a recipe ID, never an executable or an argument supplied by the Agent.
+RECIPES = {
+    "orangepi-d1-aic3104": (Path("/usr/share/zelux/d1-audio/tools/install-orangepi-audio.py"),
+                            Path("/etc/zelux/d1-audio-offline")),
+}
 
 
 def topology_path():
@@ -40,61 +51,89 @@ def read_applied(path):
         return json.loads(data)
 
 
-def selected_board():
+def selected_route():
     try:
         stored = read_applied(topology_path())
     except FileNotFoundError:
         return None
-    if not isinstance(stored, dict):
-        return None
-    hats = stored.get("hats")
-    if not isinstance(hats, list) or len(hats) != 1 or not isinstance(hats[0], dict):
-        return None
     board = catalog.detect_board(PROFILES / "boards")
-    if stored.get("board_id") != board["id"] or stored.get("board_fingerprint") != board["fingerprint"]:
-        return None
     profiles = catalog.hat_catalog(PROFILES / "hats")
-    profile = next((item for item in profiles if item["id"] == hats[0].get("profile_id")), None)
-    if catalog.speaker_driver_id(board, profile) != catalog.D1_AIC3104_DRIVER:
-        return None
-    topology = {key: stored.get(key) for key in ("schema", "hats", "bindings")}
-    catalog.resolve_topology(board, profiles, topology)
-    return board["fingerprint"]
+    return catalog.resolve_applied_speaker(board, profiles, stored)
 
 
 class SelectionChanged(Exception):
     pass
 
 
-def reconcile(deploy, write):
+def prepare_route(deployment_id, require_current):
+    recipe = RECIPES.get(deployment_id)
+    if recipe is None:
+        raise ValueError(f"未安装扬声器部署方案：{deployment_id}")
+    program, offline = recipe
+    return runpy.run_path(str(program))["prepare_applied"](require_current, offline.exists())
+
+
+def publish(route, phase, detail):
+    record = {key: route[key] for key in ("board_fingerprint", "route_fingerprint", "driver_id", "deployment_id")}
+    record.update(state=phase, detail=detail)
+    fd, name = tempfile.mkstemp(dir=STATUS.parent, prefix=".status-")
     try:
-        fingerprint = selected_board()
-    except (OSError, ValueError, TypeError, KeyError):
-        STATUS.unlink(missing_ok=True)
-        raise
-    if fingerprint is None:
-        STATUS.unlink(missing_ok=True)
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(record, stream, ensure_ascii=False)
+        os.chmod(name, 0o644)
+        os.replace(name, STATUS)
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+
+def reconcile():
+    while True:
+        try:
+            route = selected_route()
+        except (OSError, ValueError, TypeError, KeyError):
+            STATUS.unlink(missing_ok=True)
+            raise
+        if not route or route["deployment_id"] is None:
+            STATUS.unlink(missing_ok=True)
+            return
+
+        def require_current():
+            try:
+                current = selected_route()
+            except (OSError, ValueError, TypeError, KeyError) as exc:
+                raise SelectionChanged() from exc
+            if current != route:
+                raise SelectionChanged()
+
+        publish(route, "preparing", "正在准备 HAT 扬声器")
+        try:
+            try:
+                reboot = prepare_route(route["deployment_id"], require_current)
+            except (OSError, ValueError, TypeError, KeyError, subprocess.CalledProcessError) as exc:
+                require_current()
+                publish(route, "error", str(exc)[:512])
+                raise
+            require_current()
+        except SelectionChanged:
+            # Reconcile the new mount even if systemd coalesced its notification
+            # while the previous installer was building.
+            continue
+        if reboot:
+            publish(route, "reboot_required", "驱动已准备好，重启主控后可试音")
+        else:
+            publish(route, "ready", "HAT 扬声器已就绪")
         return
 
-    def publish(state, detail):
-        data = {"state": state, "board_fingerprint": fingerprint, "detail": detail}
-        write(STATUS, json.dumps(data, ensure_ascii=False).encode("utf-8"))
 
-    def require_current():
-        if selected_board() != fingerprint:
-            raise SelectionChanged()
+def main():
+    import fcntl
 
-    publish("preparing", "正在准备 D1 扬声器")
-    try:
-        reboot = deploy(require_current, OFFLINE.exists())
-        require_current()
-    except SelectionChanged:
-        STATUS.unlink(missing_ok=True)
-        return
-    except (OSError, ValueError, TypeError, KeyError, subprocess.CalledProcessError) as exc:
-        publish("error", str(exc)[:512])
-        raise
-    if reboot:
-        publish("reboot_required", "驱动已准备好，重启主控后可试音")
-    else:
-        publish("ready", "D1 扬声器已就绪")
+    os.environ["LC_ALL"] = "C"
+    os.environ["PATH"] = os.pathsep.join([os.environ.get("PATH", ""), "/usr/sbin", "/sbin"])
+    with STATUS.with_name("lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        reconcile()
+
+
+if __name__ == "__main__":
+    main()

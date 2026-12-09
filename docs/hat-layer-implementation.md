@@ -94,6 +94,7 @@ Orange Pi 能被自动识别，但仍展示 manual/验收待完成，不自动�
 | 内容 | 所属 |
 | --- | --- |
 | 自动身份检测、固定接线解析、动态资源解析、FG pinctrl 冲突检查 | Image `overlay/usr/local/lib/zelux/hardware_catalog.py` |
+| 已适配的扬声器驱动和部署方案 | Image `overlay/usr/local/lib/zelux/speaker-routes.json`，与目录解析器一起安装 |
 | D1 只读目录 | Image `profiles/hats/elec-rpi-robot-hat-d1.json`，安装至 `/usr/share/zelux/hats/` |
 | 主控物理引脚能力 | Image `profiles/boards/`，安装至 `/usr/share/zelux/boards/` |
 | 拓扑事务与命令 | Agent `software/zeluxd/modules/hardware.py`，已有鉴权通道 `hardware.op` |
@@ -101,6 +102,8 @@ Orange Pi 能被自动识别，但仍展示 manual/验收待完成，不自动�
 | HAT 管理 UI | Studio `js/hardware-panel.js` 的 hats 视图、独立页面 `js/pages/hardware.js` |
 | 风扇接口 UI | Studio `js/hardware-panel.js` 的 fan 视图、`js/pages/fan.js`，不包含 HAT 型号管理 |
 | 协议 | Protocol 的 hat-profile / hardware-topology / hardware-api schema 及 API 文档 |
+
+扬声器适配表先按实际主控 ID 和已挂载的 HAT 档案 ID 查找，再把档案中 `speaker` 的规范化 JSON 摘要与 `speaker_sha256` 比对。新增经过验证的组合时可用 `hardware_catalog.fingerprint(profile["speaker"])` 生成此值。每个条目选择已注册的 `driver_id` 和 `deployment_id`，已由系统提供运行资源的硬件可将后者设为 `null`。D1 条目中的 `legacy_status_fingerprint` 标记曾产生旧版部署状态的确切路由，便于升级时继续使用已有的试音和音量控制。
 
 默认状态文件：
 
