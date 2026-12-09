@@ -63,6 +63,9 @@ def build_env(cfg: dict) -> dict:
     servo = cfg.get("servo") or {}
     tof = cfg.get("tof") or {}
     fan = cfg.get("fan") or {}
+    camera = cfg.get("camera", {})
+    if not isinstance(camera, dict) or not isinstance(camera.get("device", ""), str):
+        raise ValueError("camera.device must be a V4L2 device path string")
 
     env["ZELUX_MODE"] = "radxa"
     # Legacy installations keep their old mode until the installer selects a board.
@@ -109,6 +112,7 @@ def build_env(cfg: dict) -> dict:
     # 一个总线号：config.py 只有一个 i2c_bus，ToF/IMU 都挂在同一路
     put("ZELUX_I2C_BUS", tof.get("bus", i2c.get("bus", int(env.get("ZELUX_I2C_BUS", "3")))))
     put("ZELUX_FAN_SOCK", fan.get("socket", "/run/zelux/fan.sock"))
+    put("ZELUX_CAMERA_DEVICE", camera.get("device"))
     # tof.addr 是"丝印地址"（8 位写地址 0x52），config.py 用 int(x, 16)
     if "addr" in tof:
         env["ZELUX_TOF_ADDR"] = as_hex(tof["addr"], 0x52)

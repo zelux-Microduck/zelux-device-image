@@ -41,6 +41,10 @@ ids = [10, 11, 12, 13, 14, 20, 21, 22, 23, 24, 30, 31, 32, 33, 34]
 addr = 0x52
 hz = 15
 
+[camera]
+# 默认自动发现。多摄像头时可在此指定设备，USB 摄像头支持 /dev/v4l/by-id/ 下的稳定路径。
+# device = "/dev/video1"
+
 [fan]
 # Fresh installs do not guess fan count or pins. Add verified instances in Studio.
 # Existing deployed channel configuration is preserved and migrated on upgrade.

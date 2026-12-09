@@ -115,6 +115,8 @@ class OfflinePackageTests(unittest.TestCase):
             f"{package_name}/tools/migrate-board-config.py",
             f"{package_name}/tools/repair-policy-config.py",
             f"{package_name}/tools/prepare-camera.py",
+            f"{package_name}/tools/camera-diagnostics.py",
+            f"{package_name}/config/camera/imx219-sunxi.modules",
             f"{package_name}/tools/install-orangepi-audio.py",
             f"{package_name}/tools/stage-d1-audio.py",
             f"{package_name}/overlay/usr/local/lib/zelux/hat_audio_deployment.py",

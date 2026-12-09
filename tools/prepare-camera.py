@@ -6,10 +6,12 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import time
 
 MODULES = ('imx219', 'vin_v4l2')
-CONTENT = '# Orange Pi Zero 3W CAM1 / IMX219\nimx219\nvin_v4l2\n'
+CONTENT = '# Orange Pi Zero 3W CAM1 / IMX219\n' + '\n'.join(MODULES) + '\n'
 TARGET = 'etc/modules-load.d/zelux-camera-imx219.conf'
+NODE_WAIT_SECONDS = 3
 
 
 def executable(name):
@@ -23,6 +25,51 @@ def executable(name):
     raise ValueError(name + ' unavailable; install kmod')
 
 
+def existing_module_config(target):
+    if target.is_symlink() or (target.exists() and not target.is_file()):
+        raise ValueError('regular camera configuration file required')
+    if not target.exists():
+        return False
+    lines = (line.strip() for line in target.read_text().splitlines())
+    if tuple(line for line in lines if line and not line.startswith(('#', ';'))) != MODULES:
+        raise ValueError('existing camera configuration differs; preserve it for review')
+    return True
+
+
+def persist_modules(target):
+    if existing_module_config(target):
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix='.zelux-camera-', dir=target.parent)
+    try:
+        with os.fdopen(fd, 'w') as stream:
+            stream.write(CONTENT)
+        os.chmod(temporary, 0o644)
+        try:
+            os.link(temporary, target)
+        except FileExistsError:
+            # An overlapping installation may have completed the same file.
+            if not existing_module_config(target):
+                raise
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def cam1_node(root):
+    # On the supported vendor DT, CAM1 is VIN controller 0. Its V4L2 class
+    # name is stable even if a UVC camera takes the preferred /dev/video0.
+    for name in (root / 'sys/class/video4linux').glob('video[0-9]*/name'):
+        try:
+            if name.read_bytes().strip() == b'vin_video0':
+                device = root / 'dev' / name.parent.name
+                if device.exists():
+                    return device
+        except FileNotFoundError:
+            continue  # A device disappeared during enumeration.
+    return None
+
+
 def prepare(board, root=Path('/'), apply=False, run=subprocess.run):
     root = Path(root)
     tree = root / 'sys/firmware/devicetree/base'
@@ -32,34 +79,23 @@ def prepare(board, root=Path('/'), apply=False, run=subprocess.run):
             or not kernel.startswith('6.6.98-vendor-sun60iw2')):
         raise ValueError('camera setup is not verified on this board/kernel')
     target = root / TARGET
-    if target.is_symlink():
-        raise ValueError('camera configuration symlink refused')
-    if target.exists() and target.read_text() != CONTENT:
-        raise ValueError('existing camera configuration differs; preserve it for review')
+    existing_module_config(target)
     modinfo = executable('modinfo')
     for module in MODULES:
         run([modinfo, module], check=True, capture_output=True, text=True)
     modprobe = executable('modprobe')
     if not apply:
-        print('preview: IMX219 modules available; will persist and load imx219 then vin_v4l2')
+        print('preview: IMX219 modules available; will load imx219 then vin_v4l2 and persist after CAM1 appears')
         return
-    target.parent.mkdir(parents=True, exist_ok=True)
-    fd, temporary = tempfile.mkstemp(prefix='.zelux-camera-', dir=target.parent)
-    try:
-        with os.fdopen(fd, 'w') as stream:
-            stream.write(CONTENT)
-        os.chmod(temporary, 0o644)
-        os.replace(temporary, target)
-    finally:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
-    # Failure is fatal to installation; installer restores the saved config.
-    # Loaded kernel modules are deliberately not unloaded during rollback.
     for module in MODULES:
         run([modprobe, module], check=True, capture_output=True, text=True)
-    if not (root / 'dev/video0').exists():
-        raise ValueError('modules loaded but /dev/video0 absent; inspect kernel log; camera not accepted')
-    print('camera modules configured and video0 present; real-frame acceptance still required')
+    deadline = time.monotonic() + NODE_WAIT_SECONDS
+    while (device := cam1_node(root)) is None:
+        if time.monotonic() >= deadline:
+            raise ValueError('modules loaded but CAM1 VIN capture node absent; inspect kernel log')
+        time.sleep(0.1)
+    persist_modules(target)
+    print(f'camera modules configured; CAM1 at /dev/{device.name}; real-frame acceptance still required')
 
 
 if __name__ == '__main__':

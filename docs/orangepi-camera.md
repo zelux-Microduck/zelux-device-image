@@ -3,18 +3,26 @@
 ## Scope
 
 The software camera path supports PNG snapshots and opt-in continuous MJPEG preview
-on sunxi-vin (640x480, target 10 FPS; actual board performance not yet accepted).
-This is not a claim that a particular Armbian kernel supports IMX219 on CAM1.
+on sunxi-vin. The preview target is 640×480 at 10 FPS.
 CSI requires a working sensor driver, board wiring/device tree, CSI receiver and
 ISP/media pipeline. A video node alone does not establish that these are working.
 Do not reuse a Radxa or Raspberry Pi overlay on this board.
 
+## Selecting a camera
+
+Existing installations discover a capture device automatically. With multiple
+cameras, set `device` under `[camera]` in `/etc/zelux/zelux.toml` and restart
+`zeluxd`. Use the capture device listed by `v4l2-ctl --list-devices`, or its
+stable USB symlink under `/dev/v4l/by-id/`. The V4L2 driver uses that same
+device for snapshots and preview. If it is disconnected, Studio reports it
+unavailable. Remove the setting to restore automatic selection.
+
 ## Read-only board evidence
 
-Copy `tools/camera-diagnostics.py` onto the board and run:
+From the checkout or the extracted installation package, run
 
 ```bash
-sudo python3 camera-diagnostics.py
+sudo python3 tools/camera-diagnostics.py
 ```
 
 This reports IMX219 device-tree nodes, video capabilities/formats, media graphs,
@@ -25,19 +33,20 @@ Missing tools are reported explicitly. Online full-package installation includes
 
 Before any overlay or reboot, verify the exact board revision, CAM1 lane/power/
 clock/reset wiring and running kernel's sensor bindings against the board sources.
-Power off before touching the ribbon cable. Kernel/ISP integration and real-image
-acceptance remain pending until board evidence and a captured image are available.
+Power off before touching the ribbon cable.
 
 ## Application acceptance
 
 Deploy Drivers, Agent and Studio together; source changes do not update a previously
 published image package automatically. The driver rejects non-PNG output for PNG
 requests, excludes codec-only nodes, serializes capture and reaps timed-out children.
-The authenticated `/api/camera/stream` endpoint keeps a single isolated VIN/ISP
-worker and a single-threaded FFmpeg JPEG encoder alive for the connection. It does
-not save preview frames to disk or photo history. The existing PNG preview endpoint
-remains available for older clients. Continuous preview currently requires sunxi-vin;
-other drivers can still take snapshots. Only one capture may own the camera at a
+The authenticated `/api/camera/stream` endpoint streams JPEG frames from the
+selected driver. On sunxi-vin the driver starts an isolated VIN/ISP worker and
+an FFmpeg encoder. Single-plane V4L2 cameras such as USB UVC use FFmpeg directly.
+Libcamera still-image tools also support snapshots in automatic mode. Studio
+uses the reported snapshot and preview capabilities independently.
+Preview frames stay out of photo history, and the existing PNG preview endpoint
+remains available for older clients. Only one capture may own the camera at a
 time; snapshots and additional viewers receive a busy error during preview.
 Leaving the page, hiding the tab, losing the control connection or pressing stop
 disconnects the stream. The server terminates and reaps both child processes,
@@ -55,11 +64,18 @@ Then test preview start/stop, leaving the page, and missing/unavailable camera e
 Camera testing does not require robotd initialization or policy enablement.
 Verify measured FPS/latency, CPU/temperature, a second viewer's busy response,
 snapshot after stopping, reconnect, and unchanged robot control-loop performance
-before claiming the 10 FPS target is achieved. This continuous-preview change has
-automated coverage but is not yet deployed or hardware-accepted.
+before claiming the 10 FPS target is achieved.
 Repeat preview -> stop -> snapshot -> preview for at least ten cycles, including
 immediate clicks, tab hiding and navigation away. Confirm no orphaned camera
 worker/encoder remains after stop and preserve real board logs if any step fails.
+
+On 2026-12-09 an Orange Pi Zero 3W running kernel `6.6.98-vendor-sun60iw2`
+detected the CAM1 IMX219 as `vin_video0` at `/dev/video0`. Two authenticated
+MJPEG sessions delivered their first frames in about 3.2 seconds and ran at
+5.0–5.2 FPS over short samples of 15 and 6 frames. Between sessions, Studio's
+snapshot command saved a 640×480 PNG to photo history. The camera was released
+after the second session. This check used the system ISP. Color accuracy and
+sustained frame rate still need separate measurements.
 
 ## Verified board path (2026-12-04)
 
@@ -76,9 +92,12 @@ This option is in the updated installer source, **not in the already-published
 package must include this change. Camera-less installations omit the option.
 The installer checks detected board identity, kernel and both installed modules
 before changes, backs up `/etc/modules-load.d/zelux-camera-imx219.conf`, then
-persists and loads `imx219` followed by `vin_v4l2`. Missing modules, a conflicting
-custom configuration, a failed load or absent `/dev/video0` fail installation
-rather than report success. Existing equivalent managed configuration is reusable.
+loads `imx219` followed by `vin_v4l2`, then persists the module order once CAM1
+appears. It identifies CAM1 by the kernel's `vin_video0` capture name in sysfs.
+This works when a USB camera owns `/dev/video0` and CAM1 receives a different
+device number. Missing modules, a conflicting configuration, a failed load or
+an absent CAM1 capture node fail preparation. The installer preserves an
+equivalent modules-load file, including its comments. [Vendor VIN driver](https://github.com/orangepi-xunlong/linux-orangepi/blob/2ac08e8c7cdc28abbdc5c9a9dd812f887ae9c79f/bsp/drivers/vin/vin-video/vin_video.c#L5383-L5400)
 No DT/UART edits, motion commands or automatic reboots occur. Rollback restores
 the config but deliberately does not unload kernel modules. A video node is not
 frame acceptance: test real frames and reboot persistence separately.

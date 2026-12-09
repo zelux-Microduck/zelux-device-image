@@ -17,21 +17,33 @@ def command(args):
         return {'command': args, 'error': str(error)}
 
 
+def imx219_nodes(root):
+    sensors = {}
+    for pattern in ('compatible', 'sensor@*/sensor*_mname'):
+        for prop in root.rglob(pattern):
+            try:
+                value = prop.read_bytes().decode(errors='replace').rstrip('\0')
+                if 'imx219' not in value.lower():
+                    continue
+                node = prop.parent
+                path = node.relative_to(root).as_posix()
+                if path not in sensors:
+                    compatible, status = node / 'compatible', node / 'status'
+                    sensors[path] = {
+                        'node': path,
+                        'compatible': compatible.read_bytes().decode(errors='replace').rstrip('\0') if compatible.exists() else None,
+                        'status': status.read_bytes().decode(errors='replace').rstrip('\0') if status.exists() else 'okay (implicit)',
+                    }
+                if prop.name != 'compatible':
+                    sensors[path]['module'] = value
+            except OSError:
+                continue
+    return [sensors[path] for path in sorted(sensors)]
+
+
 def main():
     root = Path('/sys/firmware/devicetree/base')
     model = root / 'model'
-    sensors = []
-    if root.is_dir():
-        for compatible in root.rglob('compatible'):
-            try:
-                value = compatible.read_bytes().decode(errors='replace').rstrip('\0')
-                if 'imx219' in value.lower():
-                    node = compatible.parent
-                    sensors.append({'node': str(node.relative_to(root)), 'compatible': value,
-                                    'status': (node / 'status').read_bytes().decode(errors='replace').rstrip('\0')
-                                    if (node / 'status').exists() else 'okay (implicit)'})
-            except OSError:
-                continue
     devices = sorted(Path('/dev').glob('video*'))
     media = sorted(Path('/dev').glob('media*'))
     results = [command(['uname', '-a']), command(['v4l2-ctl', '--list-devices'])]
@@ -47,7 +59,7 @@ def main():
     results.append(kernel)
     print(json.dumps({'schema': 'zelux.camera-diagnostics/v1', 'read_only': True,
                       'model': model.read_bytes().decode(errors='replace').rstrip('\0') if model.exists() else None,
-                      'imx219_nodes': sensors, 'checks': results}, ensure_ascii=False, indent=2))
+                      'imx219_nodes': imx219_nodes(root), 'checks': results}, ensure_ascii=False, indent=2))
 
 
 if __name__ == '__main__':

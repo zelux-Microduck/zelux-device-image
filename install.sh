@@ -244,6 +244,8 @@ do_pack() {
     cp "$SCRIPT_DIR/tools/migrate-board-config.py" "$stage/$name/tools/"
     cp "$SCRIPT_DIR/tools/repair-policy-config.py" "$stage/$name/tools/"
     cp "$SCRIPT_DIR/tools/prepare-camera.py" "$stage/$name/tools/"
+    cp "$SCRIPT_DIR/tools/camera-diagnostics.py" "$stage/$name/tools/"
+    install -Dm0644 "$SCRIPT_DIR/config/camera/imx219-sunxi.modules" "$stage/$name/config/camera/imx219-sunxi.modules"
     cp "$SCRIPT_DIR/tools/stage-d1-audio.py" "$stage/$name/tools/"
     "${ZELUX_PYTHON:-python3}" "$SCRIPT_DIR/tools/stage-d1-audio.py" --output "$stage/$name"
     mkdir -p "$stage/$name/docs"

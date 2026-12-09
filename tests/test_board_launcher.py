@@ -39,6 +39,14 @@ class LauncherTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "serial port disagree"):
             launcher.build_env({"servo": {"port": "/dev/ttyS2"}})
 
+    def test_camera_device_is_optional_and_keeps_usb_alias(self):
+        alias = "/dev/v4l/by-id/usb-camera-video-index0"
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertNotIn("ZELUX_CAMERA_DEVICE", launcher.build_env({}))
+            self.assertEqual(launcher.build_env({"camera": {"device": alias}})["ZELUX_CAMERA_DEVICE"], alias)
+        with self.assertRaisesRegex(ValueError, "camera.device"):
+            launcher.build_env({"camera": {"device": 0}})
+
     def test_legacy_without_marker_preserves_radxa(self):
         self.profile.selected = lambda: None
         with patch.dict(os.environ, {}, clear=True):
