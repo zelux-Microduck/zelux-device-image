@@ -121,6 +121,18 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             release.verify_full(self.components)
 
+    def test_driving_agent_minimum_api_is_enforced_for_the_bundled_runtime(self):
+        (self.components / 'software/zeluxd/robotd_motion.py').write_text('MIN_DRIVE_API = 48\n')
+        with self.assertRaisesRegex(ValueError, 'API48'):
+            release.verify_full(self.components)
+        manifest = self.runtime / robot.MANIFEST
+        old_hash = robot.digest(manifest)
+        data = json.loads(manifest.read_text())
+        data['api_version'] = 48
+        manifest.write_text(json.dumps(data))
+        self.lock.write_text(self.lock.read_text().replace(old_hash, robot.digest(manifest)))
+        release.verify_full(self.components)
+
     def test_fan_probe_is_required_from_image_1_4(self):
         original = self.lock.read_text()
         self.lock.write_text('image: 1.3.3\n' + original)

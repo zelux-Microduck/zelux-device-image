@@ -194,8 +194,14 @@ def verify_full(components):
     image = re.search(r'^image:[ \t]*(\d+)\.(\d+)\.', lock.read_text('utf-8'), re.MULTILINE)
     # Historical packages can still be verified and rolled back with this tool.
     required_api = 46 if image and tuple(map(int, image.groups())) < (1, 3) else 47
+    motion_client = components / 'software/zeluxd/robotd_motion.py'
+    if motion_client.is_file():
+        # New agents declare the same minimum they negotiate before claiming the driver.
+        floor = re.search(r'^MIN_DRIVE_API\s*=\s*(\d+)\s*$', motion_client.read_text('utf-8'), re.M)
+        if floor:
+            required_api = max(required_api, int(floor[1]))
     if runtime.get('api_version', 0) < required_api:
-        raise ValueError(f'standard image requires robotd servo maintenance API{required_api} or newer')
+        raise ValueError(f'standard image requires robotd API{required_api} or newer')
     meta = policy.verified(components / 'policies', lock, components / 'robotd')
     if meta is None or meta['profile'] != 'hd1910-skills-v1':
         raise ValueError('standard release requires all default policies; policies=none is development-only')
