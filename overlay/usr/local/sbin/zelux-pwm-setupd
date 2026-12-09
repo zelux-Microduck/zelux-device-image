@@ -125,13 +125,18 @@ class SetupManager:
                 pass
             raise
 
-    def _write_pending_reboot(self, pin_id: str, action: str = "enable") -> None:
+    def _write_pending_reboot(self, pin_id: str, action: str = "enable", previous_routes=None) -> None:
         old = self._pending_reboot()
         pins = old.get("pins") if isinstance(old.get("pins"), dict) else {}
         if not pins and old.get("pin_id") and old.get("boot_id"):
             pins[old["pin_id"]] = {"boot_id": old["boot_id"], "applied_at": old.get("applied_at", "")}
         pins[pin_id] = {"boot_id": self._boot_id(), "action": action,
                         "applied_at": datetime.now(timezone.utc).isoformat()}
+        if previous_routes:
+            pins[pin_id]["previous_routes"] = previous_routes
+        if self.orange:
+            for other in ORANGE_PINS.keys() - {pin_id}:
+                pins.pop(other, None)
         self._write_pending_state({"pins": pins})
 
     def _model(self) -> str:
@@ -202,9 +207,6 @@ class SetupManager:
                         return "Orange Pi 启动档案不匹配：" + key
             except (OSError, ValueError, struct.error):
                 return "无法验证 Orange Pi boot.scr/DTB；拒绝修改启动配置"
-            conflict = self._pe3_conflict()
-            if conflict:
-                return conflict
         extlinux = self.boot_env.parent / "extlinux" / "extlinux.conf"
         if extlinux.is_file():
             try:
@@ -215,12 +217,15 @@ class SetupManager:
                 return "发现 extlinux fdtoverlays 启动配置；当前 helper 仅支持 Armbian boot.scr，拒绝改写另一套启动配置"
         return ""
 
-    def _pe3_conflict(self):
-        """Never enable PWM over an already enabled SPI/I2C/UART PE3 consumer."""
+    def _pin_conflict(self, pin_id):
+        """Check the requested pad independently of the other PWM0 route."""
+        if pin_id not in ORANGE_PINS:
+            return ""
+        pad, _ = runtime.ORANGE_PWM_LINES[pin_id]
         groups = set()
         for pins in self.tree_root.rglob("pins"):
             try:
-                if b"PE3" in pins.read_bytes().split(b"\0"):
+                if pad.encode() in pins.read_bytes().split(b"\0"):
                     ref = (pins.parent / "phandle").read_bytes()
                     if len(ref) == 4:
                         groups.add(ref)
@@ -231,17 +236,53 @@ class SetupManager:
             node = refs.parent
             if node == allowed:
                 continue
-            ancestors = [node, *node.parents]
-            if any(self._read_text(p / "status", "okay") not in ("okay", "ok")
-                   for p in ancestors if p == self.tree_root or self.tree_root in p.parents):
+            if not self._node_enabled(node):
                 continue
             try:
                 data = refs.read_bytes()
             except OSError:
-                return "无法核验 PE3 的设备树占用状态"
+                return f"无法核验 {pad} 的设备树占用状态"
             if any(data[i:i+4] in groups for i in range(0, len(data), 4)):
-                return "PE3 已被其他启用的设备树节点占用：" + str(node.relative_to(self.tree_root))
+                return f"{pad} 已被其他启用的设备树节点占用：" + str(node.relative_to(self.tree_root))
         return ""
+
+    def _node_enabled(self, node):
+        return all(self._read_text(p / "status", "okay") in ("okay", "ok")
+                   for p in (node, *node.parents)
+                   if p == self.tree_root or self.tree_root in p.parents)
+
+    def _check_channel_switch(self, pin_id):
+        if pin_id not in ORANGE_PINS:
+            return
+        mapping = self._tree_mapping(pin_id)
+        if mapping.get("pinctrl_active"):
+            return
+        if (mapping.get("controller") or {}).get("exported"):
+            raise SetupError("PWM0 通道 0 已导出，请先停用原风扇并释放通道再切换引脚")
+        # A kernel PWM consumer does not create an exported sysfs channel.
+        # Decode each specifier using the referenced provider's #pwm-cells.
+        parent = self._symbol_node("pwm0")
+        if parent is None or not (parent / "phandle").is_file():
+            return
+        target = (parent / "phandle").read_bytes()
+        providers = {}
+        for cells in self.tree_root.rglob("#pwm-cells"):
+            ref = cells.parent / "phandle"
+            if ref.is_file():
+                providers[ref.read_bytes()] = int.from_bytes(cells.read_bytes(), "big")
+        for prop in self.tree_root.rglob("pwms"):
+            if not self._node_enabled(prop.parent):
+                continue
+            data = prop.read_bytes()
+            pos = 0
+            while pos + 4 <= len(data):
+                ref = data[pos:pos + 4]
+                if ref == target and data[pos + 4:pos + 8] == bytes(4):
+                    raise SetupError("PWM0 通道 0 已被启用的设备树节点使用：" +
+                                     str(prop.parent.relative_to(self.tree_root)))
+                if ref not in providers:
+                    break
+                pos += 4 * (1 + providers[ref])
 
     def _symbol_node(self, name: str) -> Path | None:
         return runtime.symbol_node(self.tree_root, self.symbols_root, name)
@@ -291,49 +332,86 @@ class SetupManager:
             raise SetupError(f"无法读取 Armbian 启动配置：{exc}") from None
         text = raw.decode("utf-8", "strict")
         newline = "\r\n" if "\r\n" in text else "\n"
-        matches = [line for line in text.splitlines() if re.match(r"^\s*user_overlays\s*=", line)]
+        entries = self._overlay_entries(text, "user_overlays")
+        if self.orange:
+            self._overlay_entries(text, "overlays")
+        return text, newline, entries
+
+    @staticmethod
+    def _overlay_entries(text, key):
+        matches = [line for line in text.splitlines() if re.match(r"^\s*" + key + r"\s*=", line)]
         if len(matches) > 1:
-            raise SetupError("armbianEnv.txt 存在重复 user_overlays 项，拒绝自动修改")
+            raise SetupError(f"armbianEnv.txt 存在重复 {key} 项，拒绝自动修改")
         entries = []
         if matches:
             value = matches[0].split("=", 1)[1].split("#", 1)[0]
             entries = value.split()
             if any(not re.fullmatch(r"[A-Za-z0-9_.-]+", item) for item in entries):
-                raise SetupError("user_overlays 含不支持的条目格式，拒绝自动修改")
-        return text, newline, entries
+                raise SetupError(f"{key} 含不支持的条目格式，拒绝自动修改")
+        return entries
+
+    @staticmethod
+    def _edit_overlays(text, newline, key, remove, add=()):
+        lines = text.splitlines()
+        for i, line in enumerate(lines):
+            if re.match(r"^\s*" + key + r"\s*=", line):
+                prefix, value = line.split("=", 1)
+                body, marker, comment = value.partition("#")
+                entries = body.split()
+                kept = [item for item in entries if item not in remove]
+                kept.extend(item for item in add if item not in kept)
+                if kept == entries:
+                    return text
+                lines[i] = prefix + "=" + " ".join(kept) + (" #" + comment if marker else "")
+                return newline.join(lines) + (newline if text.endswith(("\n", "\r")) else "")
+        if not add:
+            return text
+        separator = newline if text and not text.endswith(("\n", "\r")) else ""
+        return text + separator + key + "=" + " ".join(add) + newline
+
+    def _orange_routes(self, text):
+        """Only these boot options select PWM0 channel 0. Preserve all others."""
+        allowed = {item[4] for item in ORANGE_PINS.values()}
+        return {
+            "overlays": [item for item in self._overlay_entries(text, "overlays") if item == "pwm0"],
+            "user_overlays": [item for item in self._overlay_entries(text, "user_overlays") if item in allowed],
+        }
 
     def _runtime_and_status(self) -> dict:
         profile_error = self._profile_error()
         current_boot_id = self._boot_id()
         pins = []
-        configured_any = False
         ready_any = False
+        config_error = ""
+        multiple_routes = False
+        try:
+            text, _, entries = self._config()
+            if self.orange:
+                multiple_routes = sum(map(len, self._orange_routes(text).values())) > 1
+        except SetupError as exc:
+            entries = []
+            config_error = str(exc)
         for pin_id, (number, function, controller, pinctrl, overlay_id) in self.pin_overlays.items():
-            try:
-                _, _, entries = self._config()
-            except SetupError as exc:
-                entries = []
-                config_error = str(exc)
-            else:
-                config_error = ""
             configured = overlay_id in entries
-            configured_any |= configured
             overlay_ok = self._overlay_available(overlay_id)
-            tree = self._tree_mapping(pin_id) if not profile_error else {
-                "compatible": False, "ready": False, "reason": profile_error}
+            pin_error = profile_error or self._pin_conflict(pin_id)
+            tree = self._tree_mapping(pin_id) if not pin_error else {
+                "compatible": False, "ready": False, "reason": pin_error}
             ready = bool(tree.get("ready"))
             ready_any |= ready
             pending_pin = self._pending_record(pin_id)
             boot_changed = bool(pending_pin.get("boot_id") and current_boot_id
                                 and pending_pin.get("boot_id") != current_boot_id)
-            if profile_error:
-                state, reason = "unsupported", profile_error
+            if pin_error:
+                state, reason = "unsupported", pin_error
             elif config_error:
                 state, reason = "config_error", config_error
             elif not overlay_ok:
                 state, reason = "overlay_missing", "设备镜像中缺少或校验失败的受信 PWM overlay"
             elif not tree.get("compatible"):
                 state, reason = "incompatible_base", tree.get("reason", "设备树不兼容")
+            elif multiple_routes and configured:
+                state, reason = "overlay_required", "启动配置为 PWM0 通道 0 选择了多条路由，请预览并选择一个引脚"
             elif pending_pin.get("action") == "rollback":
                 if not boot_changed:
                     state, reason = "rollback_reboot_required", "回滚配置已保存，重启后确认 PWM overlay 已卸载"
@@ -362,8 +440,8 @@ class SetupManager:
                          "device": (tree.get("controller") or {}).get("device"),
                          "pinctrl_active": tree.get("pinctrl_active", False)})
             if self.orange:
-                pins[-1].update(tach_header_pin=24, tach_line="PE0", tach_gpio=self._orange_tach_gpio())
-        if ready_any:
+                pins[-1].update(runtime.orange_tach_fields(pin_id, self.gpio_root))
+        if ready_any and not self.orange:
             overall, reason = "runtime_available", "至少一个物理 PWM 引脚已验证可运行"
         elif any(p["state"] == "reboot_required" for p in pins):
             overall, reason = "reboot_required", "PWM 配置已保存，重启后验证"
@@ -373,6 +451,10 @@ class SetupManager:
             overall, reason = "validation_failed", "设备已重启，但至少一个已配置 PWM 引脚未通过验证"
         elif any(p["state"] == "rollback_failed" for p in pins):
             overall, reason = "rollback_failed", "重启后仍检测到 PWM overlay 活动，请检查其他配置来源"
+        elif multiple_routes:
+            overall, reason = "overlay_required", "请选择 PWM0 通道 0 的唯一引脚并重新预览配置"
+        elif ready_any:
+            overall, reason = "runtime_available", "至少一个物理 PWM 引脚已验证可运行"
         elif any(p["state"] == "overlay_required" for p in pins):
             overall, reason = "overlay_required", "存在已验证 overlay，可从 Studio 启用"
         elif profile_error:
@@ -387,38 +469,23 @@ class SetupManager:
     def status(self) -> dict:
         return self._runtime_and_status()
 
-    def _orange_tach_gpio(self):
-        return runtime.gpio_number(self.gpio_root, "2000000.pinctrl", 128)
-
     def preview(self, pin_id: str) -> dict:
         if pin_id not in self.pin_overlays:
             raise SetupError("未知 PWM 物理引脚档案")
         status = self._runtime_and_status()
         pin = next(p for p in status["mapped_pins"] if p["id"] == pin_id)
-        if pin["state"] == "runtime_available":
-            return {"state": "runtime_available", "pin": pin, "diff": "", "reason": pin["reason"]}
-        if pin["state"] != "overlay_required":
-            raise SetupError(pin["reason"])
-        old, newline, entries = self._config()
+        old, newline, _ = self._config()
         overlay_id = pin["overlay_id"]
-        new = old
-        if overlay_id not in entries:
-            lines = old.splitlines()
-            index = next((i for i, line in enumerate(lines) if re.match(r"^\s*user_overlays\s*=", line)), None)
-            if index is None:
-                if new and not new.endswith(("\n", "\r")):
-                    new += newline
-                new += f"user_overlays={overlay_id}{newline}"
-            else:
-                line = lines[index]
-                prefix, value = line.split("=", 1)
-                comment = ""
-                if "#" in value:
-                    value, marker, tail = value.partition("#")
-                    comment = marker + tail
-                updated = (value.rstrip() + " " + overlay_id).strip()
-                lines[index] = prefix + "=" + updated + ((" " if comment and not comment.startswith(" ") else "") + comment if comment else "")
-                new = newline.join(lines) + (newline if old.endswith(("\n", "\r")) else "")
+        routes = self._orange_routes(old) if self.orange else {}
+        peer_selected = (bool(set(routes.get("user_overlays", [])) - {overlay_id}) or
+                         bool(routes.get("overlays") and runtime.ORANGE_PWM_LINES[pin_id][0] != "PB4"))
+        if pin["state"] == "runtime_available" and not peer_selected:
+            return {"state": "runtime_available", "pin": pin, "diff": "", "reason": pin["reason"]}
+        if pin["state"] not in ("overlay_required", "runtime_available"):
+            raise SetupError(pin["reason"])
+        self._check_channel_switch(pin_id)
+        new = self._edit_overlays(old, newline, "overlays", routes.get("overlays", []))
+        new = self._edit_overlays(new, newline, "user_overlays", routes.get("user_overlays", []), [overlay_id])
         token = secrets.token_urlsafe(24)
         base_hash = hashlib.sha256(old.encode("utf-8")).hexdigest()
         self._previews[token] = (pin_id, time.monotonic() + TOKEN_TTL_S, new, base_hash)
@@ -432,15 +499,14 @@ class SetupManager:
         pending = self._previews.pop(token, None)
         if not confirm or not pending or pending[0] != pin_id or pending[1] < time.monotonic():
             raise SetupError("确认凭据无效或已过期，请重新生成配置预览")
-        if self._profile_error():
-            raise SetupError(self._profile_error())
+        error = self._profile_error() or self._pin_conflict(pin_id)
+        if error:
+            raise SetupError(error)
         if pin_id not in self.pin_overlays or not self._overlay_available(self.pin_overlays[pin_id][4]):
             raise SetupError("受信 PWM overlay 已不可用，请重新检查镜像")
-        current, _, entries = self._config()
+        self._check_channel_switch(pin_id)
+        current, _, _ = self._config()
         overlay_id = self.pin_overlays[pin_id][4]
-        if overlay_id in entries:
-            return {"state": "reboot_required", "already_configured": True,
-                    "pin_id": pin_id, "reboot_required": True}
         desired = pending[2]
         if current == desired:
             return {"state": "reboot_required", "already_configured": True,
@@ -475,7 +541,7 @@ class SetupManager:
                 pass
             raise
         try:
-            self._write_pending_reboot(pin_id)
+            self._write_pending_reboot(pin_id, previous_routes=self._orange_routes(current) if self.orange else None)
         except OSError as exc:
             try:
                 self._atomic_write(current)
@@ -500,14 +566,11 @@ class SetupManager:
         if overlay_id not in entries:
             self._remove_pending_pin(pin_id)
             return {"state": "unchanged", "reboot_required": False}
-        lines = old.splitlines()
-        for i, line in enumerate(lines):
-            if re.match(r"^\s*user_overlays\s*=", line):
-                prefix, value = line.split("=", 1)
-                body, marker, comment = value.partition("#")
-                kept = [item for item in body.split() if item != overlay_id]
-                lines[i] = prefix + "=" + " ".join(kept) + ((" #" + comment.lstrip()) if marker else "")
-        new = newline.join(lines) + (newline if old.endswith(("\n", "\r")) else "")
+        previous = self._pending_record(pin_id).get("previous_routes", {}) if self.orange else {}
+        if previous and self._orange_routes(old) != {"user_overlays": [overlay_id], "overlays": []}:
+            raise SetupError("PWM0 启动路由已发生变化，请重新预览后再切换")
+        new = self._edit_overlays(old, newline, "user_overlays", {overlay_id}, previous.get("user_overlays", []))
+        new = self._edit_overlays(new, newline, "overlays", set(), previous.get("overlays", []))
         self.state_dir.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         backup = self.state_dir / f"armbianEnv.rollback.{stamp}.{secrets.token_hex(3)}.bak"

@@ -33,7 +33,8 @@ UART 控制台准备是独立流程，见[初始化自动化](board-initializati
 
 ## 风扇接线与启用
 
-保留原 HAT 接线：PWM 为物理 21（PE3），FG 为物理 24（PE0）。
+J7 的 PWM 接物理 21（PE3），FG 接物理 24（PE0）。J6 使用物理 7（PB4）调速、物理 29（PE12）测速。
+两口使用同一 PWM 通道。换口须按目标接口接线并切换设备树。详见[J6 风扇接线](orangepi-zero3w-hat.md#j6-风扇接线)。
 厂商 pinctrl 的非 FPGA PE3 表包含 mux4 `pwm0_0`，但默认 DTS 的引脚组是 PB4，
 不能仅启用默认 PWM0 通道。`sun60i-a733-pwm0-pe3.dts` 只把 channel0 的 active/sleep
 组映射到 PE3，不改变其他 PWM 通道，不自动创建风扇实例。
@@ -50,13 +51,12 @@ UART 控制台准备是独立流程，见[初始化自动化](board-initializati
 
 更新并重新装配 Agent/Studio/fan/image 后，在 Studio 风扇页：
 
-1. 刷新引脚状态，应仅显示 Orange Pi `pin 21 · PWM0_PE3`，不能显示 Radxa 引脚。
+1. 刷新引脚状态。选择 J6 对应的 `pin 7 · PWM0_PB4` 或 J7 对应的 `pin 21 · PWM0_PE3`。
 2. 预览 overlay 改动，确认备份，再保存；此操作只写启动环境，不自动重启。
 3. 舵机断电后按维护流程重启。刷新应为 `runtime_available`。
 4. 添加风扇实例，选择该引脚；chip 由实际 PWM0 的 OF node 解析，不能假设永远 pwmchip0。
 5. 根据风扇实测设置调速方向。原机器的反向设置不能自动套到未知实例。
-6. FG 可选。系统根据 `2000000.pinctrl` 的 gpiochip base 加 PE0 line128 解析建议值；
-   缺少明确映射则留空，不猜 GPIO150。先验证 FG 电气电压，再填写设备返回的编号。
+6. 勾选 FG 后，系统根据 `2000000.pinctrl` 的 gpiochip base 加 PE12 的偏移 140（J6）或 PE0 的偏移 128（J7）解析测速资源。先确认 FG 电平和每转脉冲数。
 
 `ready=true` 代表运行 DT/pinmux/controller 检查通过，不代表风扇转速、电气或散热已验收。
 没有测速输入时不能把空 RPM 当作 0 RPM 或自检通过。

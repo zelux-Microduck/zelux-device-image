@@ -131,6 +131,7 @@ class OfflinePackageTests(unittest.TestCase):
             f"{package_name}/docs/board-initialization.md",
             f"{package_name}/docs/DEPLOYMENT-GUIDE-1.1.0.md",
             f"{package_name}/device-tree/overlays/sun60i-a733-pwm0-pe3.dts",
+            f"{package_name}/device-tree/overlays/sun60i-a733-pwm0-pb4.dts",
             f"{package_name}/overlay/etc/systemd/system/zelux-board-init-verify.service",
             f"{package_name}/profiles/hats/rpi-robot-hat.json",
             f"{package_name}/components.lock.yaml",

@@ -4,7 +4,7 @@
   "brand": "elec_RPI_Robot_HAT",
   "model": "D1",
   "hardware_revision": "D1",
-  "version": 3,
+  "version": 4,
   "evidence": "D1 working schematic KiCad netlist; see docs/orangepi-zero3w-hat.md. Confirm actual PCB revision.",
   "upstream": {"reference": "J4", "header": "main-40pin", "pins": 40},
   "speaker": {
@@ -26,14 +26,15 @@
       "electrical": "J5.2 为 3.3V；SDA/SCL 与板载 IMU U12、音频 U2 共用总线，须核验地址及上拉，不可作为 PWM 风扇口。"
     },
     "J6": {
-      "usage": ["gpio-pair"],
+      "usage": ["gpio-pair", "fan-pwm-with-optional-tach"],
+      "fan_signals": {"pwm": "io1", "tach": "io2"},
       "signals": {
         "ground": {"connector_pin": 1},
         "supply": {"connector_pin": 2, "volts": 3.3},
         "io1": {"connector_pin": 3, "header_pin": 7},
         "io2": {"connector_pin": 4, "header_pin": 29}
       },
-      "electrical": "仅适用于原理图默认焊接：R18/R19=0Ω，R16/R17 不装，R20/R21=10k 上拉至 3.3V。若改装 R16/R17，接口将通向 J4.27/28 的 ID 总线，必须另建硬件版本，禁止沿用默认映射。J6.2 为 3.3V。"
+      "electrical": "J6.1 为 GND，J6.2 为 3.3V。使用风扇时，PWM 接 J6.3，FG 接 J6.4。从 J7 迁移时需对调线束的第 3、4 脚。适用于 R18/R19=0Ω、R16/R17 不装的默认焊接，R20/R21 各以 10kΩ 上拉到 3.3V。改装 R16/R17 后应使用对应 J4.27/28 的独立档案。"
     },
     "J7": {
       "usage": ["fan-pwm-with-optional-tach"],

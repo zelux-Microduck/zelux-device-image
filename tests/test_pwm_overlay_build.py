@@ -16,6 +16,7 @@ BASH = shutil.which("bash") or (str(GIT_BASH) if GIT_BASH.is_file() else None)
 REAL_DTC = shutil.which("dtc")
 FDTOVERLAY = shutil.which("fdtoverlay")
 FDTGET = shutil.which("fdtget")
+OVERLAYS = ("rk3568-pwm12-m1", "rk3568-pwm13-m1", "sun60i-a733-pwm0-pe3", "sun60i-a733-pwm0-pb4")
 
 
 @unittest.skipUnless(BASH, "bash is required to exercise the overlay build script")
@@ -39,20 +40,23 @@ class PwmOverlayBuildTests(unittest.TestCase):
             source = root / "base.dts"
             source.write_text(base_source)
             subprocess.run([REAL_DTC, "-@", "-q", "-I", "dts", "-O", "dtb", "-o", str(root / "base.dtb"), str(source)], check=True)
-            subprocess.run([REAL_DTC, "-@", "-q", "-I", "dts", "-O", "dtb", "-o", str(root / "overlay.dtbo"), str(ROOT / "device-tree/overlays/sun60i-a733-pwm0-pe3.dts")], check=True)
-            subprocess.run([FDTOVERLAY, "-i", str(root / "base.dtb"), "-o", str(root / "result.dtb"), str(root / "overlay.dtbo")], check=True)
             def value(path, prop):
                 return subprocess.check_output([FDTGET, "-t", "s", str(root / "result.dtb"), path, prop], text=True).strip()
-            self.assertEqual(value("/pinctrl/pwm0-active", "pins"), "PE3")
-            self.assertEqual(value("/pinctrl/pwm0-active", "function"), "pwm0_0")
-            self.assertEqual(value("/channel0", "status"), "okay")
-            self.assertEqual(value("/channel1", "status"), "disabled")
-            self.assertEqual(value("/pinctrl/other-pins", "pins"), "PD1")
+            for pad in ("PB4", "PE3"):
+                overlay = ROOT / f"device-tree/overlays/sun60i-a733-pwm0-{pad.lower()}.dts"
+                subprocess.run([REAL_DTC, "-@", "-q", "-I", "dts", "-O", "dtb", "-o", str(root / "overlay.dtbo"), str(overlay)], check=True)
+                subprocess.run([FDTOVERLAY, "-i", str(root / "base.dtb"), "-o", str(root / "result.dtb"), str(root / "overlay.dtbo")], check=True)
+                self.assertEqual(value("/pinctrl/pwm0-active", "pins"), pad)
+                self.assertEqual(value("/pinctrl/pwm0-sleep", "pins"), pad)
+                self.assertEqual(value("/pinctrl/pwm0-active", "function"), "pwm0_0")
+                self.assertEqual(value("/channel0", "status"), "okay")
+                self.assertEqual(value("/channel1", "status"), "disabled")
+                self.assertEqual(value("/pinctrl/other-pins", "pins"), "PD1")
 
     @unittest.skipUnless(REAL_DTC, "real dtc compiler is not installed")
     def test_trusted_overlay_sources_compile_with_real_dtc(self) -> None:
         with tempfile.TemporaryDirectory(prefix="zelux-pwm-dtc-") as tmp:
-            for overlay in ("rk3568-pwm12-m1", "rk3568-pwm13-m1", "sun60i-a733-pwm0-pe3"):
+            for overlay in OVERLAYS:
                 source = ROOT / "device-tree/overlays" / f"{overlay}.dts"
                 output = Path(tmp) / f"{overlay}.dtbo"
                 subprocess.run(
@@ -77,13 +81,13 @@ class PwmOverlayBuildTests(unittest.TestCase):
             manifest = rootfs_root / "usr/share/zelux/pwm-overlays.sha256"
             rows = [line.split() for line in manifest.read_text(encoding="ascii").splitlines()]
             self.assertEqual([row[1] for row in rows],
-                             ["rk3568-pwm12-m1.dtbo", "rk3568-pwm13-m1.dtbo", "sun60i-a733-pwm0-pe3.dtbo"])
+                             [name + ".dtbo" for name in OVERLAYS])
             for digest, filename in rows:
                 artifact = boot_root / "overlay-user" / filename
                 self.assertGreater(artifact.stat().st_size, 0)
                 self.assertEqual(digest, hashlib.sha256(artifact.read_bytes()).hexdigest())
 
-    def test_build_script_installs_two_artifacts_and_matching_manifest(self) -> None:
+    def test_build_script_installs_all_artifacts_and_matching_manifest(self) -> None:
         with tempfile.TemporaryDirectory(prefix="zelux-pwm-build-") as tmp:
             root = Path(tmp)
             fake_bin = root / "bin"
@@ -118,7 +122,7 @@ class PwmOverlayBuildTests(unittest.TestCase):
             manifest = rootfs_root / "usr/share/zelux/pwm-overlays.sha256"
             rows = [line.split() for line in manifest.read_text(encoding="ascii").splitlines()]
             self.assertEqual([row[1] for row in rows],
-                             ["rk3568-pwm12-m1.dtbo", "rk3568-pwm13-m1.dtbo", "sun60i-a733-pwm0-pe3.dtbo"])
+                             [name + ".dtbo" for name in OVERLAYS])
             for digest, filename in rows:
                 artifact = overlay_dir / filename
                 self.assertEqual(digest, hashlib.sha256(artifact.read_bytes()).hexdigest())

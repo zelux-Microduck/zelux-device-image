@@ -23,6 +23,7 @@ def detect_board(profiles, root=Path("/"), *, check_selection=True):
         model = (tree / "model").read_bytes().decode("utf-8").strip("\0") if (tree / "model").exists() else ""
         result.update(compatible=ids, model=model)
         matches, raw_matches = [], []
+        additional_headers = {}
         paths = sorted(Path(profiles).glob("*.json"))
         if not paths:
             raise ValueError("board catalog is not installed")
@@ -46,6 +47,12 @@ def detect_board(profiles, root=Path("/"), *, check_selection=True):
             result.update(state="unknown_board", reason="未知主控；请补充板卡档案，不允许手选其他型号")
         else:
             data = matches[0]
+            # Additional connector mappings must not invalidate a saved board identity
+            # or its speaker status. A change to existing wiring needs a new profile revision.
+            additional_headers = data.pop("additional_headers", {})
+            for name, pins in additional_headers.items():
+                if name not in data.get("headers", {}) or pins.keys() & data["headers"][name].keys():
+                    raise ValueError("additional header pins must extend an existing header without overrides")
             result.update(id=data["id"], name=data["name"], status=data["status"], profile=data,
                           state="recognized" if data["status"] == "supported" else "acceptance_pending",
                           reason="" if data["status"] == "supported" else "已识别主控，实机验收尚未完成")
@@ -57,6 +64,9 @@ def detect_board(profiles, root=Path("/"), *, check_selection=True):
     except (OSError, ValueError, TypeError, KeyError) as exc:
         result.update(state="identity_unavailable", reason="无法验证主控身份：" + str(exc))
     result["fingerprint"] = fingerprint(result)
+    if result["profile"]:
+        for name, pins in additional_headers.items():
+            result["profile"]["headers"][name].update(pins)
     return result
 
 
@@ -186,6 +196,7 @@ def resolve_topology(board, hats, topology):
             raise ValueError("首期仅支持标准排针连接；自定义飞线尚未适配")
         instances[item["id"]] = profiles[item["profile_id"]]
     resolved, occupied, devices = [], set(), set()
+    pwm_owners = {}
     for binding in bindings:
         if not isinstance(binding, dict) or set(binding) != {"device_id", "hat_id", "connector", "usage", "tach"}:
             raise ValueError("invalid connector binding")
@@ -206,11 +217,19 @@ def resolve_topology(board, hats, topology):
         occupied.add(key)
         devices.add(binding["device_id"])
         header = board["profile"].get("headers", {}).get("main-40pin", {})
-        pwm = header.get(str(connector["signals"]["pwm"]["header_pin"]), {})
-        tach = header.get(str(connector["signals"]["tach"]["header_pin"]), {})
+        signals = connector["signals"]
+        if "fan_signals" in connector:
+            signals = {**{key: signals[key] for key in ("ground", "supply")},
+                       **{role: signals[name] for role, name in connector["fan_signals"].items()}}
+        pwm = header.get(str(signals["pwm"]["header_pin"]), {})
+        tach = header.get(str(signals["tach"]["header_pin"]), {})
         if not pwm.get("pwm_pin_id") or (binding["tach"] and not tach.get("gpio_line")):
             raise ValueError(f"主控档案尚无 {binding['connector']} 所需功能映射")
+        resource = pwm.get("pwm_channel_of", pwm["pwm_pin_id"])
+        if resource in pwm_owners:
+            raise ValueError(f"{pwm_owners[resource]} 和 {binding['connector']} 共用 PWM 通道，同一时间只能绑定一个接口")
+        pwm_owners[resource] = binding["connector"]
         resolved.append({**binding, "profile_id": profile["id"], "pwm_pin_id": pwm["pwm_pin_id"],
                          "pwm": pwm, "tach_mapping": tach if binding["tach"] else None,
-                         "signals": connector["signals"], "electrical": connector["electrical"]})
+                         "signals": signals, "electrical": connector["electrical"]})
     return resolved

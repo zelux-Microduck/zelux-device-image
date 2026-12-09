@@ -12,5 +12,9 @@
   "headers": {"main-40pin": {
     "21": {"header_pin": 21, "soc_pin": "PE3", "pwm_pin_id": "orangepi-zero3w-pin21-pwm0-pe3", "function": "PWM0_PE3"},
     "24": {"header_pin": 24, "soc_pin": "PE0", "gpio_line": "PE0", "gpio_chip_label": "2000000.pinctrl", "gpio_offset": 128}
+  }},
+  "additional_headers": {"main-40pin": {
+    "7": {"header_pin": 7, "soc_pin": "PB4", "pwm_pin_id": "orangepi-zero3w-pin7-pwm0-pb4", "function": "PWM0_PB4", "pwm_channel_of": "orangepi-zero3w-pin21-pwm0-pe3"},
+    "29": {"header_pin": 29, "soc_pin": "PE12", "gpio_line": "PE12", "gpio_chip_label": "2000000.pinctrl", "gpio_offset": 140}
   }}
 }

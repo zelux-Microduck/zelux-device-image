@@ -11,10 +11,10 @@ catalog = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(catalog)
 
 
-def topology(tach=False):
+def topology(tach=False, connector="J7"):
     return {"schema": "zelux.hardware-topology/v1", "hats": [{"id": "hat-1", "profile_id": "elec-rpi-robot-hat-d1",
         "upstream": {"board_header": "main-40pin", "wiring": "standard"}}],
-        "bindings": [{"device_id": "fan-1", "hat_id": "hat-1", "connector": "J7",
+        "bindings": [{"device_id": "fan-1", "hat_id": "hat-1", "connector": connector,
         "usage": "fan-pwm-with-optional-tach", "tach": tach}]}
 
 
@@ -53,6 +53,24 @@ class HardwareCatalogTests(unittest.TestCase):
             catalog.require_board(self.detect())
         self.assertEqual(catalog.detect_board(self.profiles, self.root, check_selection=False)["id"], "orangepi-zero3w")
 
+    def test_additional_pins_preserve_saved_board_identity_without_overriding_wiring(self):
+        current = self.detect()
+        previous = json.loads((self.profiles / "orangepi-zero3w.json").read_text("utf-8"))
+        added = previous.pop("additional_headers")
+        directory = self.root / "boards"
+        directory.mkdir()
+        path = directory / "orangepi-zero3w.json"
+        path.write_text(json.dumps(previous))
+        old_board = catalog.detect_board(directory, self.root)
+        self.assertEqual(current["fingerprint"], old_board["fingerprint"])
+        self.assertEqual(current["profile"]["headers"]["main-40pin"]["7"], added["main-40pin"]["7"])
+        added["main-40pin"]["21"] = added["main-40pin"]["7"]
+        path.write_text(json.dumps({**previous, "additional_headers": added}))
+        self.assertEqual(catalog.detect_board(directory, self.root)["state"], "identity_unavailable")
+        previous["headers"]["main-40pin"]["21"]["soc_pin"] = "PB4"
+        path.write_text(json.dumps(previous))
+        self.assertNotEqual(current["fingerprint"], catalog.detect_board(directory, self.root)["fingerprint"])
+
     def test_speaker_driver_requires_a_supported_board_and_hat(self):
         profile, = catalog.hat_catalog(ROOT / "profiles/hats")
         board = self.detect()
@@ -74,6 +92,26 @@ class HardwareCatalogTests(unittest.TestCase):
         text = json.dumps(hats)
         self.assertNotIn("pwmchip", text)
         self.assertNotIn("GPIO150", text)
+
+    def test_j6_uses_swapped_pwm_and_fg_and_requires_host_mapping(self):
+        hats = catalog.hat_catalog(ROOT / "profiles/hats")
+        route, = catalog.resolve_topology(self.detect(), hats, topology(True, "J6"))
+        self.assertEqual(route["pwm_pin_id"], "orangepi-zero3w-pin7-pwm0-pb4")
+        self.assertEqual(route["signals"]["pwm"], {"connector_pin": 3, "header_pin": 7})
+        self.assertEqual(route["signals"]["tach"], {"connector_pin": 4, "header_pin": 29})
+        self.assertEqual(route["tach_mapping"]["soc_pin"], "PE12")
+        self.assertEqual(route["tach_mapping"]["gpio_offset"], 140)
+        without_fg, = catalog.resolve_topology(self.detect(), hats, topology(False, "J6"))
+        self.assertIsNone(without_fg["tach_mapping"])
+        with self.assertRaisesRegex(ValueError, "主控档案尚无 J6"):
+            catalog.resolve_topology(self.detect(b"radxa,zero-3w\0"), hats, topology(False, "J6"))
+
+    def test_j6_and_j7_cannot_bind_different_fans_to_one_pwm_channel(self):
+        hats = catalog.hat_catalog(ROOT / "profiles/hats")
+        config = topology(True, "J6")
+        config["bindings"].append({**config["bindings"][0], "connector": "J7", "device_id": "fan-2"})
+        with self.assertRaisesRegex(ValueError, "J6 和 J7 共用 PWM 通道"):
+            catalog.resolve_topology(self.detect(), hats, config)
 
     def test_unknown_c1_duplicate_interface_spoofed_board_and_custom_wiring_rejected(self):
         hats, detected = catalog.hat_catalog(ROOT / "profiles/hats"), self.detect()
@@ -100,13 +138,15 @@ class HardwareCatalogTests(unittest.TestCase):
                 self.assertEqual(signals[second], {"connector_pin": 4, "header_pin": pin4})
         self.assertIn("R16/R17", profile["connectors"]["J6"]["electrical"])
 
-    def test_non_pwm_ports_reject_fan_and_unimplemented_executor(self):
+    def test_non_pwm_ports_reject_fan_and_generic_gpio_devices_require_an_executor(self):
         hats, detected = catalog.hat_catalog(ROOT / "profiles/hats"), self.detect()
-        for key, usage in (("J5", "i2c"), ("J6", "gpio-pair"), ("J8", "gpio-pair")):
+        for key in ("J5", "J8"):
             with self.subTest(connector=key):
-                bad = topology(); bad["bindings"][0]["connector"] = key
                 with self.assertRaisesRegex(ValueError, key + " 不支持"):
-                    catalog.resolve_topology(detected, hats, bad)
+                    catalog.resolve_topology(detected, hats, topology(connector=key))
+        for key, usage in (("J5", "i2c"), ("J6", "gpio-pair"), ("J8", "gpio-pair")):
+            with self.subTest(connector=key, usage=usage):
+                bad = topology(connector=key)
                 bad["bindings"][0]["usage"] = usage
                 with self.assertRaisesRegex(ValueError, "执行器尚未实现"):
                     catalog.resolve_topology(detected, hats, bad)
@@ -123,8 +163,14 @@ class HardwareCatalogTests(unittest.TestCase):
         legacy["version"] = 2
         with self.assertRaises(jsonschema.ValidationError):
             jsonschema.validate(legacy, schema)
-        legacy["connectors"] = profile["connectors"]
+        legacy["connectors"] = copy.deepcopy(profile["connectors"])
+        legacy["connectors"]["J6"]["usage"] = ["gpio-pair"]
+        legacy["connectors"]["J6"].pop("fan_signals")
         jsonschema.validate(legacy, schema)
+        bad_roles = copy.deepcopy(profile)
+        bad_roles["connectors"]["J6"]["fan_signals"] = {"pwm": "io2", "tach": "io1"}
+        with self.assertRaises(jsonschema.ValidationError):
+            jsonschema.validate(bad_roles, schema)
         bad_audio = copy.deepcopy(profile)
         bad_audio["speaker"]["i2s"]["host_out"] = 38
         with self.assertRaises(jsonschema.ValidationError):
@@ -185,6 +231,18 @@ class HardwareCatalogTests(unittest.TestCase):
         for invalid in ([pin, pin], [{**pin, "chip": None}], [{**pin, "channel": False}]):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 catalog.runtime_route(route, invalid, self.root)
+
+    def test_j6_runtime_resolves_pe12_from_the_gpiochip_and_rejects_j7_pin(self):
+        route, = catalog.resolve_topology(self.detect(), catalog.hat_catalog(ROOT / "profiles/hats"), topology(True, "J6"))
+        chip = self.root / "sys/class/gpio/gpiochip512"
+        chip.mkdir(parents=True)
+        for field, value in (("label", "2000000.pinctrl"), ("base", "512"), ("ngpio", "352")):
+            (chip / field).write_text(value)
+        j6 = {"id": route["pwm_pin_id"], "pin": 7, "ready": True, "chip": 0, "channel": 0}
+        runtime = catalog.runtime_route(route, [j6], self.root)
+        self.assertEqual(runtime["tach_gpio"], 512 + 140)
+        with self.assertRaisesRegex(ValueError, "J6 PWM 尚未就绪"):
+            catalog.runtime_route(route, [{**j6, "id": "orangepi-zero3w-pin21-pwm0-pe3", "pin": 21}], self.root)
 
     def test_installer_live_detection_cannot_be_overridden(self):
         spec = importlib.util.spec_from_file_location("board_install_test", ROOT / "overlay/usr/local/lib/zelux/board_profile.py")

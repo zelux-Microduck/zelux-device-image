@@ -8,6 +8,8 @@ import unittest
 import test_board_uart_preparation as fixtures
 
 ROOT = Path(__file__).resolve().parents[1]
+PE3 = "orangepi-zero3w-pin21-pwm0-pe3"
+PB4 = "orangepi-zero3w-pin7-pwm0-pb4"
 if os.name == "posix":
     loader = importlib.machinery.SourceFileLoader("orange_setup", str(ROOT / "overlay/usr/local/sbin/zelux-pwm-setupd"))
     spec = importlib.util.spec_from_loader(loader.name, loader)
@@ -43,7 +45,7 @@ class OrangePwmSetupTests(unittest.TestCase):
 
     def test_profile_scoped_to_orange_board_and_boot_chain(self):
         self.assertEqual(self.manager._profile_error(), "")
-        self.assertEqual(list(self.manager.pin_overlays), ["orangepi-zero3w-pin21-pwm0-pe3"])
+        self.assertEqual(set(self.manager.pin_overlays), {PE3, PB4})
         self.board.write_text('{"schema":"zelux.board-profile/v1","id":"radxa-zero3w","pwm_setup":"radxa-zero3-armbian-rk35xx-pwm.v1"}')
         self.assertNotEqual(self.manager._profile_error(), "")
 
@@ -70,7 +72,79 @@ class OrangePwmSetupTests(unittest.TestCase):
         with self.assertRaises(setup.SetupError):
             self.manager.preview("radxa-zero3w-pin21-pwm12-m1")
 
-    def test_runtime_mapping_requires_pe3_not_default_pb4_and_resolves_parent_chip(self):
+    def test_switch_replaces_existing_route_and_rollback_restores_it(self):
+        env = self.manager.boot_env
+        pe3 = self.manager.pin_overlays[PE3][4]
+        pb4 = self.manager.pin_overlays[PB4][4]
+        self.manager._tree_mapping = lambda pin: {"compatible": True, "ready": pin == PE3}
+        self.manager._overlay_available = lambda _: True
+        env.write_text(fixtures.ENV.replace("user_overlays=existing", f"user_overlays=existing {pe3} # fan"))
+        preview = self.manager.preview(PB4)
+        self.assertIn(f"+user_overlays=existing {pb4} # fan", preview["diff"])
+        self.manager.apply(PB4, preview["token"], True)
+        self.assertNotIn(pe3, env.read_text())
+        self.assertTrue(self.manager.status()["reboot_required"])
+        with env.open("a") as stream:
+            stream.write("verbosity=2\n")
+        self.manager.rollback(PB4, True)
+        self.assertIn(f"user_overlays=existing {pe3} # fan", env.read_text())
+        self.assertNotIn(pb4, env.read_text())
+        self.assertIn("verbosity=2", env.read_text())
+
+    def test_stock_pwm0_and_managed_route_normalized_in_single_write(self):
+        env = self.manager.boot_env
+        env.write_text(fixtures.ENV + "overlays=pwm0 pwm1 # stock\n")
+        self.manager._tree_mapping = lambda pin: {"compatible": True, "ready": pin == PB4}
+        self.manager._overlay_available = lambda _: True
+        preview = self.manager.preview(PE3)
+        self.assertIn("+overlays=pwm1 # stock", preview["diff"])
+        self.manager.apply(PE3, preview["token"], True)
+        self.manager.rollback(PE3, True)
+        self.assertIn("overlays=pwm1 pwm0 # stock", env.read_text())
+
+    def test_exported_and_kernel_owned_peer_cannot_be_moved(self):
+        self.manager._overlay_available = lambda _: True
+        exported = False
+        self.manager._tree_mapping = lambda pin: {
+            "compatible": True, "ready": pin == PE3, "pinctrl_active": pin == PE3,
+            "controller": {"exported": exported}}
+        preview = self.manager.preview(PB4)
+        exported = True
+        with self.assertRaisesRegex(setup.SetupError, "已导出"):
+            self.manager.apply(PB4, preview["token"], True)
+        with self.assertRaisesRegex(setup.SetupError, "已导出"):
+            self.manager.preview(PB4)
+        exported = False
+        symbols = self.tree / "__symbols__"
+        symbols.mkdir()
+        (symbols / "pwm0").write_bytes(b"/pwm\0")
+        for name, ref in (("pwm", 37), ("other", 93)):
+            provider = self.tree / name
+            provider.mkdir()
+            (provider / "phandle").write_bytes(ref.to_bytes(4, "big"))
+            (provider / "#pwm-cells").write_bytes((3).to_bytes(4, "big"))
+        consumer = self.tree / "backlight"
+        consumer.mkdir()
+        specifiers = (93, 0, 20000, 0, 37, 0, 40000, 0)
+        (consumer / "pwms").write_bytes(b"".join(n.to_bytes(4, "big") for n in specifiers))
+        with self.assertRaisesRegex(setup.SetupError, "backlight"):
+            self.manager.preview(PB4)
+        (consumer / "status").write_bytes(b"disabled\0")
+        self.assertEqual(self.manager.preview(PB4)["state"], "preview")
+
+    def test_ambiguous_stock_and_custom_boot_options_can_be_resolved(self):
+        env = self.manager.boot_env
+        pe3 = self.manager.pin_overlays[PE3][4]
+        env.write_text(fixtures.ENV.replace("existing", f"existing {pe3}") + "overlays=pwm0 uart6\n")
+        self.manager._overlay_available = lambda _: True
+        self.manager._tree_mapping = lambda pin: {"compatible": True, "ready": pin == PE3}
+        self.assertEqual(self.manager.status()["state"], "overlay_required")
+        self.manager.apply(PB4, self.manager.preview(PB4)["token"], True)
+        self.assertNotIn(pe3, env.read_text())
+        self.assertIn("overlays=uart6\n", env.read_text())
+        self.assertTrue(self.manager.status()["reboot_required"])
+
+    def test_runtime_mapping_requires_selected_pad_and_resolves_parent_chip(self):
         symbols = self.tree / "__symbols__"
         symbols.mkdir()
         for name, relative in (("pwm0", "soc/pwm"), ("pwm0_0", "soc/channel0"), ("pwm0_0_pins_active", "soc/pinctrl/active")):
@@ -92,11 +166,13 @@ class OrangePwmSetupTests(unittest.TestCase):
         (chip / "npwm").write_text("10")
         pin_id = "orangepi-zero3w-pin21-pwm0-pe3"
         self.assertFalse(self.manager._tree_mapping(pin_id)["ready"])
+        self.assertTrue(self.manager._tree_mapping(PB4)["ready"])
         (group / "pins").write_bytes(b"PE3\0")
+        self.assertFalse(self.manager._tree_mapping(PB4)["ready"])
         result = self.manager._tree_mapping(pin_id)
         self.assertTrue(result["ready"], result)
         self.assertEqual(result["controller"]["chip"], 9)
-        self.assertEqual(self.manager._pe3_conflict(), "")
+        self.assertEqual(self.manager._pin_conflict(PE3), "")
         (channel / "status").write_bytes(b"disabled\0")
         self.assertFalse(self.manager._tree_mapping(pin_id)["ready"])
 
@@ -109,9 +185,17 @@ class OrangePwmSetupTests(unittest.TestCase):
         consumer.mkdir()
         (consumer / "status").write_bytes(b"okay\0")
         (consumer / "pinctrl-0").write_bytes(b"\0\0\0\x13")
-        self.assertIn("PE3", self.manager._profile_error())
+        self.assertIn("PE3", self.manager._pin_conflict(PE3))
+        self.assertEqual(self.manager._pin_conflict(PB4), "")
         (consumer / "status").write_bytes(b"disabled\0")
-        self.assertEqual(self.manager._profile_error(), "")
+        self.assertEqual(self.manager._pin_conflict(PE3), "")
+        (group / "pins").write_bytes(b"PB4\0")
+        self.manager._tree_mapping = lambda pin: {"compatible": True, "ready": False}
+        self.manager._overlay_available = lambda _: True
+        preview = self.manager.preview(PB4)
+        (consumer / "status").write_bytes(b"okay\0")
+        with self.assertRaisesRegex(setup.SetupError, "PB4"):
+            self.manager.apply(PB4, preview["token"], True)
 
 
 if __name__ == "__main__":

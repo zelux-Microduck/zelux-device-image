@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compile the pinned Radxa Zero 3 PWM pinmux overlays into an image's user overlay dir.
+# Compile the supported board PWM pinmux overlays into the image's user overlay dir.
 set -euo pipefail
 BOOT_ROOT=${1:?usage: build-pwm-overlays.sh <boot-root> <rootfs-root> [source-dir]}
 ROOTFS_ROOT=${2:?usage: build-pwm-overlays.sh <boot-root> <rootfs-root> [source-dir]}
@@ -8,7 +8,7 @@ command -v dtc >/dev/null 2>&1 || { echo "dtc is required to build ZELUX PWM ove
 mkdir -p "$BOOT_ROOT/overlay-user"
 manifest_tmp=$(mktemp)
 trap 'rm -f "$manifest_tmp"' EXIT
-for overlay in rk3568-pwm12-m1 rk3568-pwm13-m1 sun60i-a733-pwm0-pe3; do
+for overlay in rk3568-pwm12-m1 rk3568-pwm13-m1 sun60i-a733-pwm0-pe3 sun60i-a733-pwm0-pb4; do
     src="$SRC_DIR/$overlay.dts"
     [ -f "$src" ] || { echo "missing trusted overlay source: $src" >&2; exit 1; }
     artifact="$BOOT_ROOT/overlay-user/$overlay.dtbo"
