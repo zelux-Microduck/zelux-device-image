@@ -153,13 +153,17 @@ def build_runtime(source, wheel, output, inputs):
     api_source = (source / 'duck-ipc-proto/src/lib.rs').read_text('utf-8')
     api = int(re.search(r'pub const API_VERSION: u32 = (\d+);', api_source)[1])
     env = dict(os.environ, DUCK_REVISION=inputs['sources']['robotd'])
+    if not (source / 'zelux-audio-client/Cargo.toml').is_file():
+        raise ValueError('robotd release source must support the zeluxd audio socket')
     run('cargo', 'test', '--locked', '-p', 'robotd', '--bin', 'robotd', 'servo_direction_tests', cwd=source, env=env)
-    run('cargo', 'build', '--locked', '--release', '-p', 'robotd', '-p', 'robotctl', cwd=source, env=env)
+    run('cargo', 'build', '--locked', '--release', '-p', 'robotd', '-p', 'robotctl',
+        '-p', 'sounds', '-p', 'pet-detect', '--bins', cwd=source, env=env)
     run('cargo', 'build', '--locked', '--release', '-p', 'duck-control', '--example', 'policy-preflight', cwd=source, env=env)
     output.mkdir(parents=True)
-    for name in ['bin', 'lib', 'licenses', 'config', 'systemd']:
+    for name in ['bin', 'lib', 'licenses', 'config', 'systemd', 'models']:
         (output / name).mkdir()
-    for name in ['robotd', 'robotctl', 'policy-preflight']:
+    shutil.copyfile(source / 'pet-detect/models/pet_detect.onnx', output / 'models/pet_detect.onnx')
+    for name in ['robotd', 'robotctl', 'policy-preflight', 'sounds', 'pet-detect']:
         src = source / 'target/release' / ('examples/' + name if name == 'policy-preflight' else name)
         shutil.copyfile(src, output / 'bin' / name)
         (output / 'bin' / name).chmod(0o755)
@@ -209,6 +213,11 @@ def verify_full(components):
                 'software/zelux-fan/fanctl', 'software/requirements.txt']
     if image and tuple(map(int, image.groups())) >= (1, 4):
         required.append('software/zelux-fan/pwm_runtime.py')
+    if image and tuple(map(int, image.groups())) >= (1, 5):
+        if runtime.get('api_version', 0) < 48:
+            raise ValueError('unified audio release requires robotd API48 or newer')
+        required += ['software/zeluxd/host_audio.py', 'software/zeluxd/host_audio_ipc.py',
+                     'robotd/bin/sounds', 'robotd/bin/pet-detect', 'robotd/models/pet_detect.onnx']
     if any(not (components / name).is_file() for name in required):
         raise ValueError('incomplete runtime software components')
     wheels = components / 'wheels'

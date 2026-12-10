@@ -54,6 +54,8 @@ class AudioInstallTests(unittest.TestCase):
             candidate.mkdir()
             for name in (*audio.MODULES, audio.DTBO.name):
                 (candidate / name).write_bytes(name.encode())
+        if args[0] == "dtc":
+            args[args.index("-o") + 1].write_bytes(b"new vendor dtbo")
         if args[:2] == ("systemctl", "enable"):
             audio.WANTS.parent.mkdir(parents=True, exist_ok=True)
             audio.WANTS.symlink_to(audio.UNIT)
@@ -111,6 +113,81 @@ class AudioInstallTests(unittest.TestCase):
         self.deps.reset_mock()
         audio.prepare(True, True)
         self.deps.assert_not_called()
+
+    def legacy_install(self):
+        audio.prepare(False, False)
+        self.boot.return_value = "boot-running-legacy"
+        audio.CARD.mkdir(parents=True)
+        audio.initialize_mixer()
+        journal = audio.STATE / "installed.json"
+        record = json.loads(journal.read_text())
+        del record["overlay_source"]
+        journal.write_text(json.dumps(record))
+        self.enterContext(patch.object(audio, "LEGACY_DTBO_SHA", record["files"][audio.DTBO.name]))
+        self.calls.clear()
+        self.deps.reset_mock()
+        return journal
+
+    def test_registered_legacy_upgrade_preserves_modules_mixer_and_original_rollback(self):
+        journal = self.legacy_install()
+        before = {p: p.read_bytes() for p in [*audio.managed_paths(), audio.ENV,
+                  audio.STATE / "armbianEnv.txt", audio.STATE / "mixer.done"] if p != audio.DTBO}
+        self.mix["name=Line Playback Switch"] = "off,off"
+        self.assertTrue(audio.prepare(True, True))
+        self.assertFalse(self.calls)
+        self.assertTrue(audio.prepare(False, True))
+        self.deps.assert_called_with(False, False, True, overlay_only=True)
+        self.assertEqual([c[0] for c in self.calls], ["dtc"])
+        self.assertEqual(audio.DTBO.read_bytes(), b"new vendor dtbo")
+        self.assertEqual(json.loads(journal.read_text())["files"][audio.DTBO.name], audio.digest(b"new vendor dtbo"))
+        self.calls.clear()
+        self.assertTrue(audio.prepare(False, True))
+        self.boot.return_value = "boot-running-upgrade"
+        with patch.object(audio, "duplex_pins_loaded", return_value=False), self.assertRaisesRegex(ValueError, "not loaded"):
+            audio.prepare(False, True)
+        with patch.object(audio, "duplex_pins_loaded", return_value=True):
+            self.assertFalse(audio.prepare(False, True))
+        self.assertFalse(self.calls)
+        self.assertEqual({p: p.read_bytes() for p in before}, before)
+        self.assertEqual(self.mix["name=Line Playback Switch"], "off,off")
+        audio.rollback()
+        self.assertEqual(audio.ENV.read_bytes(), self.before)
+        self.assertFalse(audio.DTBO.exists())
+
+    def test_overlay_upgrade_recovers_before_or_after_atomic_replacement(self):
+        journal = self.legacy_install()
+        original_record = journal.read_bytes()
+        original_blob = audio.DTBO.read_bytes()
+        for after in (False, True):
+            with self.subTest(after=after):
+                journal.write_bytes(original_record)
+                audio.DTBO.write_bytes(original_blob)
+                write = audio.atomic_write
+                def interrupt(path, data, *args):
+                    if path == audio.DTBO:
+                        if after:
+                            write(path, data, *args)
+                        raise OSError("power lost")
+                    write(path, data, *args)
+                with patch.object(audio, "atomic_write", side_effect=interrupt), self.assertRaisesRegex(OSError, "power"):
+                    audio.prepare(False, True)
+                self.assertIn("overlay_update", json.loads(journal.read_text()))
+                self.assertTrue(audio.prepare(False, True))
+                self.assertNotIn("overlay_update", json.loads(journal.read_text()))
+                self.assertEqual(audio.DTBO.read_bytes(), b"new vendor dtbo")
+
+    def test_unknown_recorded_overlay_and_changed_selection_are_not_overwritten(self):
+        journal = self.legacy_install()
+        before = audio.DTBO.read_bytes()
+        old_record = journal.read_bytes()
+        with patch.object(audio, "LEGACY_DTBO_SHA", "unrecognized"), self.assertRaisesRegex(ValueError, "Unknown"):
+            audio.prepare(False, True)
+        def removed():
+            raise ValueError("D1 removed")
+        with self.assertRaisesRegex(ValueError, "removed"):
+            audio.prepare(False, True, removed)
+        self.assertEqual(audio.DTBO.read_bytes(), before)
+        self.assertEqual(journal.read_bytes(), old_record)
 
     def test_rollback_keeps_later_boot_edits_and_refuses_changed_payload(self):
         audio.prepare(False, False)

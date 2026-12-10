@@ -113,3 +113,24 @@ Agent 独立 CI 的两个 companion checkout 也使用完整 SHA；升级 Driver
 包含 `-dev-` 且包内有 DEVELOPMENT-PACKAGE.txt，不能当作用户发行包。
 
 本次实现不自动执行推送标签、发布公开 Release、烧录或设备部署。
+
+## 音频组件升级与回滚
+
+从 1.5 起，标准包需要配套的 Studio、设备 Agent 和 API 48 或以上的 robotd。
+板载麦克风和扬声器由 `zeluxd` 统一打开，`robotd` 通过 Unix socket 订阅或播放。
+全量构建会把 `sounds`、`pet-detect` 和 `models/pet_detect.onnx` 放进独立的 robotd 组件。
+
+安装器读取已有 `/etc/robot/robotd.toml` 的 `[audio].bank`。缺失或为空的绝对路径才会生成音库。
+有内容的用户音库、符号链接以及依赖自定义工作目录的相对路径会保留。抚摸监听沿用已有开关。
+标准包附带语音包装载器；安装后可在 `/opt/zelux/voice-notices/` 离线查看模型来源与上游声明。
+华燕音色的模型卡将数据集授权标为未知，预装或公开再分发离线模型介质时需要单独核对音色授权。
+
+安装器记录旧参考 `zelux-wakeword.service` 的自启和运行状态，停止其录音，并禁用其启动项。
+安装期间，systemd 的条件也会阻止其它服务重新拉起旧监听器。
+如果机器已装参考版的本地 AI supervisor，安装器会收回它对同名推理服务的启动项。
+新推理服务按所选模型启用。
+
+按原维护流程固定机器人、停止 `robotd`，再使用 `sudo ./install.sh --rollback-last`。
+回滚恢复之前的 Agent、robotd 与策略链接、服务文件，以及旧监听器原有的开机和运行状态。
+本次生成且保持原样的音库会撤销；已有音库或升级后经用户编辑的音库会保留。
+回滚不会主动给舵机上电。

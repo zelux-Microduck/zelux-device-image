@@ -112,6 +112,7 @@ class OfflinePackageTests(unittest.TestCase):
             f"{package_name}/tools/robotd_component.py",
             f"{package_name}/tools/collect-board-info.py",
             f"{package_name}/tools/prepare-orangepi-uart.py",
+            f"{package_name}/tools/prepare-robot-sounds.py",
             f"{package_name}/tools/migrate-board-config.py",
             f"{package_name}/tools/repair-policy-config.py",
             f"{package_name}/tools/prepare-camera.py",

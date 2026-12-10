@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -159,6 +160,25 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(config['policy']['kick_right'], 'none')
         with self.assertRaisesRegex(ValueError, 'custom skills'):
             release.policy_template(self.template + '\n[[policy.skill]]\nname="custom"\n')
+
+    def test_unified_image_requires_matching_audio_clients_and_pet_model(self):
+        self.lock.write_text(self.lock.read_text() + 'image: 1.5.0\n')
+        runtime = json.loads((self.runtime / robot.MANIFEST).read_text())
+        old_sha = robot.digest(self.runtime / robot.MANIFEST)
+        runtime['api_version'] = 48
+        for name in ['bin/sounds', 'bin/pet-detect']:
+            shutil.copyfile(self.runtime / 'bin/robotd', self.runtime / name)
+        (self.runtime / 'models').mkdir()
+        (self.runtime / 'models/pet_detect.onnx').write_bytes(b'pet-classifier')
+        runtime['files'] = robot.files(self.runtime)
+        (self.runtime / robot.MANIFEST).write_text(json.dumps(runtime))
+        self.lock.write_text(self.lock.read_text().replace(old_sha, robot.digest(self.runtime / robot.MANIFEST)))
+        for name in ['software/zelux-fan/pwm_runtime.py', 'software/zeluxd/host_audio.py', 'software/zeluxd/host_audio_ipc.py']:
+            (self.components / name).write_text('# fixture')
+        release.verify_full(self.components)
+        (self.components / 'software/zeluxd/host_audio_ipc.py').unlink()
+        with self.assertRaisesRegex(ValueError, 'incomplete runtime'):
+            release.verify_full(self.components)
 
     def test_archive_inventory_is_not_enough_to_accept_wrong_model_contract(self):
         skills_archive(self.bundle, lambda blobs: blobs.update({'models/walk/deployment-contract.json': b'{"task":"walk","input_dim":1,"output_dim":14}'}))

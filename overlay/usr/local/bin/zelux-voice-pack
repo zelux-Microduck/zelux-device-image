@@ -1,0 +1,150 @@
+#!/usr/bin/env python3
+"""Stage or install verified offline Mandarin assets for Orange Pi (CPython 3.13/arm64)."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import os
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+from urllib.request import urlopen
+
+
+SENSE = ("https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/"
+         "resolve/2365baeacb507f821a0c8120fcee3d484dba7a07/")
+HUAYAN = ("https://huggingface.co/rhasspy/piper-voices/resolve/3aa81dc90fa03bbac332095ba85e1f705d495d13/"
+          "zh/zh_CN/huayan/medium/")
+PYPI = "https://files.pythonhosted.org/packages/"
+WHEELS = [
+    ("sherpa_onnx-1.12.39-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.whl",
+     "80/ff/f48f7ac1d4cebe5355975c63969015d825efecd7559a2cdca146cfb53f38/",
+     "bc1a465f383d3116fa62f938712d28c296d1ad8047756507c4e2d663f35a404b"),
+    ("sherpa_onnx_core-1.12.39-py3-none-manylinux2014_aarch64.whl",
+     "b9/16/3a063da045e0f24abc10adcd86a02a90cb9c7dbda2e4ec33da58aac49868/",
+     "eaf4c7400fc9a5b817561b9f482c99542369a5f25113ee9d31e82f5c4b759925"),
+    ("numpy-2.2.6-cp313-cp313-manylinux_2_17_aarch64.manylinux2014_aarch64.whl",
+     "85/c5/e19c8f99d83fd377ec8c7e0cf627a8049746da54afc24ef0a0cb73d5dfb5/",
+     "f92729c95468a2f4f15e9bb94c432a9229d0d50de67304399627a943201baa2f"),
+]
+ASSETS = {
+    **{name: (PYPI + prefix + name, digest) for name, prefix, digest in WHEELS},
+    "asr-int8.onnx": (SENSE + "model.int8.onnx", "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51"),
+    "asr-tokens.txt": (SENSE + "tokens.txt", "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc"),
+    "zh_CN-huayan-medium.onnx": (HUAYAN + "zh_CN-huayan-medium.onnx", "9929917bf8cabb26fd528ea44d3a6699c11e87317a14765312420be230be0f3d"),
+    "zh_CN-huayan-medium.onnx.json": (HUAYAN + "zh_CN-huayan-medium.onnx.json", "d521dc45504a8ccc99e325822b35946dd701840bfb07e3dbb31a40929ed6a82b"),
+    "MODEL_CARD": (HUAYAN + "MODEL_CARD", "25d7d8f7a03e9382e629c5c4f074176e7ca84e08be12a873022e91fcac98c2c7"),
+    "kws.tar.bz2": ("https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/sherpa-onnx-kws-zipformer-wenetspeech-3.3M-2024-01-01.tar.bz2",
+                    "b2f7c89690dc8ce4c6ed6afeab7cd800c36ad1421fb6b6302b4a4b194cf7f35f"),
+    "piper.tar.gz": ("https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_linux_aarch64.tar.gz",
+                     "fea0fd2d87c54dbc7078d0f878289f404bd4d6eea6e7444a77835d1537ab88eb"),
+}
+QWEN = {
+    "qwen.gguf": ("https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/9217f5db79a29953eb74d5343926648285ec7e67/qwen2.5-0.5b-instruct-q4_k_m.gguf",
+                  "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db"),
+    "llama.tar.gz": ("https://github.com/ggml-org/llama.cpp/releases/download/b9500/llama-b9500-bin-ubuntu-arm64.tar.gz",
+                     "434630de1c969f132e06ad267482c5b3bc75119079dfb9ec89c525e66e589fcd"),
+}
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def fetch(cache, name, url, expected, offline):
+    target = cache / name
+    if target.is_file() and digest(target) == expected:
+        return
+    if offline:
+        raise ValueError(f"Missing or invalid asset: {name}")
+    print(f"Downloading {name}", flush=True)
+    with tempfile.NamedTemporaryFile(dir=cache, delete=False) as tmp:
+        temp = Path(tmp.name)
+    try:
+        with urlopen(url, timeout=90) as response, temp.open("wb") as dest:
+            shutil.copyfileobj(response, dest)
+        if digest(temp) != expected:
+            raise ValueError(f"SHA-256 mismatch: {name}")
+        os.replace(temp, target)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def stage(cache, dst, qwen):
+    for name in ("asr", "tts", "wake"):
+        (dst / "models" / name).mkdir(parents=True)
+    for src, target in [("asr-int8.onnx", "asr/model.int8.onnx"), ("asr-tokens.txt", "asr/tokens.txt"),
+                        *((name, "tts/" + name) for name in ASSETS if name.startswith("zh_CN") or name == "MODEL_CARD")]:
+        shutil.copyfile(cache / src, dst / "models" / target)
+    wake = dst / "models/wake"
+    with tarfile.open(cache / "kws.tar.bz2") as archive:
+        prefix = "sherpa-onnx-kws-zipformer-wenetspeech-3.3M-2024-01-01/"
+        for name in ["tokens.txt", *(f"{part}-epoch-99-avg-1-chunk-16-left-64.int8.onnx" for part in ("encoder", "decoder", "joiner"))]:
+            with archive.extractfile(prefix + name) as src, (wake / name).open("wb") as dest:
+                shutil.copyfileobj(src, dest)
+    (wake / "zelux-keywords.txt").write_text("x iǎo y ā x iǎo y ā @小鸭小鸭\n", encoding="utf8")
+    with tarfile.open(cache / "piper.tar.gz") as archive:
+        archive.extractall(dst, filter="data")
+    venv = dst / "venv"
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", venv], check=True)
+    # Use the same pip the standard image already installs. Never touch its environment.
+    py = Path("/opt/zelux/venv/bin/python")
+    subprocess.run([py, "-m", "pip", "--python", venv / "bin/python", "install", "--no-index", "--no-deps",
+                    *(cache / name for name, _, _ in WHEELS)], check=True)
+    subprocess.run([venv / "bin/python", "-c", "import numpy, sherpa_onnx"], check=True)
+    subprocess.run([dst / "piper/piper", "--version"], check=True)
+    if qwen:
+        with tarfile.open(cache / "llama.tar.gz") as archive:
+            archive.extractall(dst / "llama-dist", filter="data")
+        server, = (dst / "llama-dist").rglob("llama-server")
+        (dst / "llama-server").symlink_to(server.relative_to(dst))
+        shutil.copyfile(cache / "qwen.gguf", dst / "qwen.gguf")
+        subprocess.run([server, "--version"], check=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cache", type=Path, default=Path.home() / ".cache/zelux-voice")
+    parser.add_argument("--fetch-only", action="store_true", help="Download on any computer for an offline board")
+    parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--qwen", action="store_true", help="Include local Qwen chat and its CPU server")
+    parser.add_argument("--state", type=Path, default=Path("/var/lib/zelux"))
+    args = parser.parse_args()
+    if not args.fetch_only and (platform.machine() != "aarch64" or sys.version_info[:2] != (3, 13)):
+        parser.error("Installation requires aarch64 Linux with CPython 3.13")
+    if not args.fetch_only and os.geteuid() == 0:
+        parser.error("Install with sudo -u zelux -H zelux-voice-pack so assets belong to zelux")
+    assets = {**ASSETS, **(QWEN if args.qwen else {})}
+    cache = args.cache.resolve()
+    cache.mkdir(parents=True, exist_ok=True)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        futures = [pool.submit(fetch, cache, name, url, sha, args.offline) for name, (url, sha) in assets.items()]
+        for future in futures:
+            future.result()
+    if args.fetch_only:
+        print(f"Verified {len(assets)} assets in {cache}")
+        return
+    import fcntl
+    base = args.state / "voice-pack"
+    base.mkdir(parents=True, exist_ok=True)
+    release = base / ("mandarin-v1" + ("-qwen" if args.qwen else ""))
+    with (base / ".install.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if not release.exists():
+            with tempfile.TemporaryDirectory(dir=base) as temp:
+                candidate = Path(temp) / "release"
+                stage(cache, candidate, args.qwen)
+                candidate.rename(release)
+        link = base / ".current-next"
+        link.unlink(missing_ok=True)
+        link.symlink_to(release.name)
+        link.replace(base / "current")
+    print(f"Active voice pack: {release}")
+
+
+if __name__ == "__main__":
+    main()

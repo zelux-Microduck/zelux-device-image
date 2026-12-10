@@ -236,7 +236,7 @@ do_pack() {
     tar -C "$SCRIPT_DIR/overlay" --exclude=__pycache__ --exclude='*.pyc' -cf - . | tar -C "$stage/$name/overlay" -xf -
     # Board setup also runs from the extracted offline archive.
     mkdir -p "$stage/$name/tools" "$stage/$name/device-tree"
-    cp "$SCRIPT_DIR/tools/robotd_component.py" "$stage/$name/tools/"
+    cp "$SCRIPT_DIR/tools/robotd_component.py" "$SCRIPT_DIR/tools/prepare-robot-sounds.py" "$stage/$name/tools/"
     cp "$SCRIPT_DIR/tools/policy_component.py" "$stage/$name/tools/"
     cp "$SCRIPT_DIR/tools/full_release.py" "$stage/$name/tools/"
     cp "$SCRIPT_DIR/tools/collect-board-info.py" "$stage/$name/tools/"
@@ -245,6 +245,7 @@ do_pack() {
     cp "$SCRIPT_DIR/tools/repair-policy-config.py" "$stage/$name/tools/"
     cp "$SCRIPT_DIR/tools/prepare-camera.py" "$stage/$name/tools/"
     cp "$SCRIPT_DIR/tools/camera-diagnostics.py" "$stage/$name/tools/"
+    cp "$SCRIPT_DIR/tools/check-audio-owner.py" "$stage/$name/tools/"
     install -Dm0644 "$SCRIPT_DIR/config/camera/imx219-sunxi.modules" "$stage/$name/config/camera/imx219-sunxi.modules"
     cp "$SCRIPT_DIR/tools/stage-d1-audio.py" "$stage/$name/tools/"
     "${ZELUX_PYTHON:-python3}" "$SCRIPT_DIR/tools/stage-d1-audio.py" --output "$stage/$name"
@@ -397,16 +398,80 @@ backup_file() {
 # 只允许回滚 /etc /usr/local /opt/zelux /var/lib/zelux-fan 下的路径（防手滑）
 path_allowed() {
     case "$1" in
-        /etc/*|/usr/local/*|/usr/share/zelux/boards/*|/usr/share/zelux/hats/*|"$D1_AUDIO_ROOT"/*|"$OPT_ROOT"/*|/var/lib/zelux-fan/*|/opt/robot/daemon/current|/usr/lib/sysusers.d/zelux-robot.conf) return 0 ;;
+        /etc/*|/usr/local/*|/usr/share/zelux/boards/*|/usr/share/zelux/hats/*|"$D1_AUDIO_ROOT"/*|"$OPT_ROOT"/*|/var/lib/zelux-fan/*|/opt/robot/daemon/current|/opt/robot/policies/current|/usr/lib/sysusers.d/zelux-robot.conf) return 0 ;;
         *) return 1 ;;
     esac
+}
+
+# Snapshot enablement separately from whether a unit is running. Field two can
+# be "enabled-runtime", in which case rollback must not persist it across boots.
+save_audio_unit() {
+    local unit="$1" enabled active=no
+    enabled="$(systemctl is-enabled "$unit" 2>/dev/null)" || true
+    if systemctl is-active --quiet "$unit"; then active=yes; fi
+    printf '%s %s\n' "${enabled:-not-found}" "$active" > "$BACKUP/$unit.state"
+}
+
+retire_audio_unit() {
+    local unit="$1" enabled active
+    read -r enabled active < "$BACKUP/$unit.state"
+    case "$enabled" in
+        enabled) systemctl disable "$unit" || die "无法禁用 $unit" ;;
+        enabled-runtime) systemctl disable --runtime "$unit" || die "无法禁用临时单元 $unit" ;;
+    esac
+    if [ "$active" = yes ]; then systemctl stop "$unit" || die "无法停止 $unit"; fi
+}
+
+migrate_audio_units() {
+    [ -f "$SRC_SOFTWARE/zeluxd/host_audio.py" ] || return 0
+    save_audio_unit zeluxd.service
+    save_audio_unit zelux-wakeword.service
+    save_audio_unit zelux-local-ai.service
+    retire_audio_unit zelux-wakeword.service
+    # The reference stack used this same name for a different HTTP supervisor.
+    local fragment
+    fragment="$(systemctl show -p FragmentPath --value zelux-local-ai.service 2>/dev/null)" || true
+    if [ -f "$fragment" ] && grep -Fq zelux_local_ai_supervisor.py "$fragment"; then
+        retire_audio_unit zelux-local-ai.service
+    fi
+}
+
+restore_audio_unit() {
+    local unit="$1" state="$2" enabled active
+    [ -f "$state" ] || return 0
+    read -r enabled active < "$state"
+    case "$enabled" in
+        enabled) systemctl enable "$unit" || return 1 ;;
+        enabled-runtime) systemctl enable --runtime "$unit" || return 1 ;;
+        disabled|not-found)
+            if systemctl is-enabled --quiet "$unit" 2>/dev/null; then
+                systemctl disable "$unit" || return 1
+            fi ;;
+    esac
+    if [ "$active" = yes ]; then systemctl start "$unit" || return 1; fi
+    return 0
 }
 
 do_rollback() {
     local backup="$1"
     local manifest="$backup/manifest.tsv"
     [ -f "$manifest" ] || { warn "没有备份清单：$manifest"; return 1; }
-    local kind path u
+    local kind path u restore_failed=0
+    if [ -f "$backup/zeluxd.service.state" ]; then
+        if systemctl is-active --quiet robotd.service; then
+            warn "回滚前请先按维护流程停止 robotd.service，避免两个版本同时运行"
+            return 1
+        fi
+        for u in zeluxd.service zelux-local-ai.service; do
+            if systemctl is-active --quiet "$u"; then systemctl stop "$u" || return 1; fi
+        done
+        # A user may have enabled the newly installed optional model server.
+        # Remove its wants link while the unit file still exists.
+        if grep -Eq '^(disabled|not-found) ' "$backup/zelux-local-ai.service.state" &&
+            systemctl is-enabled --quiet zelux-local-ai.service 2>/dev/null; then
+            systemctl disable zelux-local-ai.service || return 1
+        fi
+    fi
     if [ -f "$backup/hat-audio-enabled-before.txt" ]; then
         for u in "${HAT_AUDIO_UNITS[@]}"; do
             if ! grep -Fxq "$u" "$backup/hat-audio-enabled-before.txt"; then
@@ -424,12 +489,15 @@ do_rollback() {
                     mkdir -p "$(dirname "$path")"
                     # 先删：目标可能是个指向目录的软链，cp -a 会顺着它往里拷
                     rm -f -- "$path"
-                    cp -a "$backup$path" "$path" || warn "还原 $path 失败"
+                    if ! cp -a "$backup$path" "$path"; then warn "还原 $path 失败"; restore_failed=1; fi
+                else
+                    warn "备份文件缺失 $path"
+                    restore_failed=1
                 fi
                 ;;
             absent)
                 if [ -f "$path" ] || [ -L "$path" ]; then
-                    rm -f -- "$path" && log "已删除新增文件 $path"
+                    if rm -f -- "$path"; then log "已删除新增文件 $path"; else restore_failed=1; fi
                 fi
                 ;;
             *)
@@ -437,6 +505,7 @@ do_rollback() {
                 ;;
         esac
     done < <(tac "$manifest" 2>/dev/null || cat "$manifest")
+    [ "$restore_failed" -eq 0 ] || return 1
     # 本次新 enable 的服务要关掉（原来就开着的就别动）
     if [ -f "$backup/enabled-before.txt" ]; then
         local u
@@ -448,6 +517,13 @@ do_rollback() {
         done
     fi
     systemctl daemon-reload 2>/dev/null || true
+    if [ -f "$backup/zeluxd.service.state" ]; then
+        systemctl daemon-reload || return 1
+        restore_audio_unit zelux-local-ai.service "$backup/zelux-local-ai.service.state" || return 1
+        restore_audio_unit zeluxd.service "$backup/zeluxd.service.state" || return 1
+        restore_audio_unit zelux-wakeword.service "$backup/zelux-wakeword.service.state" || return 1
+        python3 "$SCRIPT_DIR/tools/prepare-robot-sounds.py" rollback --receipt "$backup/sounds-created.json" || return 1
+    fi
     log "回滚完成（备份留在 $backup）"
     return 0
 }
@@ -851,11 +927,6 @@ main() {
     fi
     if [ "$WITH_D1_AUDIO" -eq 1 ]; then run_audio "$SRC_ROOT" --ensure-deps; fi
 
-    # Initialize the shared manifest before recording robotd backup entries.
-    mkdir -p "$BACKUP" "$BACKUP_ROOT"
-    : > "$MANIFEST"
-    chmod 700 "$BACKUP_ROOT" "$BACKUP" 2>/dev/null || true
-
     local robot_source="$COMPONENT_ROOT/robotd" robot_lock="$COMPONENT_ROOT/components.lock.yaml"
     if [ -d "$SRC_ROOT/robotd" ]; then
         robot_source="$SRC_ROOT/robotd"
@@ -867,6 +938,11 @@ main() {
     if systemctl is-active --quiet robotd.service; then
         die "robotd 正在运行；请先通过现有流程安全停机并停止 robotd.service，再安装（不会自动停机或发运动指令）"
     fi
+    # Initialize the shared manifest before recording robotd backup entries.
+    mkdir -p "$BACKUP" "$BACKUP_ROOT"
+    : > "$MANIFEST"
+    chmod 700 "$BACKUP_ROOT" "$BACKUP" 2>/dev/null || true
+
     backup_file /opt/robot/daemon/current
     backup_file /etc/systemd/system/robotd.service
     backup_file /etc/systemd/system/robotd.service.d/20-zelux-runtime.conf
@@ -879,10 +955,15 @@ main() {
     backup_file /usr/lib/sysusers.d/zelux-robot.conf
     ROLLBACK_ARMED=1
     board_args
+    migrate_audio_units
     python3 "$SRC_OVERLAY/usr/local/lib/zelux/board_profile.py" "${BOARD_ARGS[@]}" \
         --check-identity --apply --agent-template "$SRC_OVERLAY/etc/zelux/zelux.toml" \
         --robot-template "$robot_source/config/robotd.toml" >/dev/null
     python3 "$SCRIPT_DIR/tools/robotd_component.py" install --source "$robot_source" --root / --lock "$robot_lock"
+    if [ -x /opt/robot/daemon/current/bin/sounds ]; then
+        python3 "$SCRIPT_DIR/tools/prepare-robot-sounds.py" prepare --config /etc/robot/robotd.toml \
+            --sounds /opt/robot/daemon/current/bin/sounds --receipt "$BACKUP/sounds-created.json" || warn "主控音库生成失败，机器人音效暂不可用"
+    fi
     python3 "$SCRIPT_DIR/tools/policy_component.py" install --source "$policy_source" --robotd "$robot_source" --root / --lock "$robot_lock"
     if [ -f "$SRC_ROOT/full-release.json" ]; then
         python3 "$SCRIPT_DIR/tools/policy_component.py" install --source "$policy_source" --robotd "$robot_source" \

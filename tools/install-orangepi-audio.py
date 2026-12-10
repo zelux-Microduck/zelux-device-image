@@ -29,6 +29,10 @@ PROGRAM = Path("/usr/local/sbin/zelux-d1-audio")
 UNIT = Path("/etc/systemd/system/zelux-d1-audio.service")
 WANTS = UNIT.parent / "multi-user.target.wants" / UNIT.name
 PREPARE = Path(__file__).resolve().with_name("prepare-orangepi-audio.py")
+DTS = PREPARE.parent.parent / "device-tree/overlays" / (OVERLAY + ".dts")
+# Shipped before the installer recorded its DTS revision (b704748, dtc 1.7.2).
+LEGACY_DTBO_SHA = "8b9638b0ae08e58ba3aff3500a6752f62fe3ff9dad44455268534d60c6056329"
+DUPLEX_DTBO_SHA = "c9f373003a5a50123cae4630992cab543d4ea15d7513bf643f1adbaadee46724"
 IMAGE_PACKAGE = "linux-image-vendor-sun60iw2"
 UNIT_TEXT = """[Unit]
 Description=Initialize D1 J1 speaker mixer
@@ -66,6 +70,12 @@ def atomic_write(path, data, mode=0o644):
             os.chmod(staged, mode)
             stream.close()
             os.replace(staged, path)
+            if os.name == "posix":
+                directory = os.open(path.parent, os.O_DIRECTORY)
+                try:
+                    os.fsync(directory)
+                finally:
+                    os.close(directory)
         finally:
             stream.close()
             staged.unlink(missing_ok=True)
@@ -116,8 +126,9 @@ def check_board():
             raise ValueError(f"Unexpected {key.decode()} in {ENV}")
 
 
-def dependencies(build, dry_run, no_deps):
-    commands = {"alsa-utils": ("alsactl", "aplay", "amixer")}
+def dependencies(build, dry_run, no_deps, *, overlay_only=False):
+    commands = ({"device-tree-compiler": ("dtc",)} if overlay_only
+                else {"alsa-utils": ("alsactl", "aplay", "amixer")})
     if build:
         commands.update({"build-essential": ("gcc", "make"), "kmod": ("modinfo", "modprobe", "depmod"),
                          "device-tree-compiler": ("dtc", "fdtget", "fdtoverlay")})
@@ -179,7 +190,10 @@ def validate_files(record, partial=False):
     for path in managed_paths():
         if partial and not os.path.lexists(path):
             continue
-        if path.is_symlink() or not path.is_file() or digest(path.read_bytes()) != record["files"][path.name]:
+        expected = {record["files"][path.name]}
+        if path == DTBO and "overlay_update" in record:
+            expected.add(record["overlay_update"]["target"])
+        if path.is_symlink() or not path.is_file() or digest(path.read_bytes()) not in expected:
             raise ValueError(f"Managed file missing or modified: {path}. Restore it before retrying.")
     if os.path.lexists(WANTS):
         if not WANTS.is_symlink() or WANTS.resolve() != UNIT.resolve():
@@ -228,6 +242,7 @@ def install(candidate, before, after, guard=None):
         guard()
     journal = STATE / "installed.json"
     record = {"phase": "preparing", "boot_id": boot_id(),
+              "overlay_source": overlay_source(),
               "files": {path.name: digest(data) for path, data in payload.items()}}
     atomic_write(STATE / "armbianEnv.txt", before, 0o600)
     atomic_write(journal, json.dumps(record).encode(), 0o600)
@@ -285,6 +300,62 @@ def initialize_mixer():
     raise ValueError("aic3104 playback card did not appear. Check kernel logs and the D1 connection.")
 
 
+def overlay_source():
+    return digest(DTS.read_bytes().replace(b"\r\n", b"\n"))
+
+
+def update_overlay(record, journal, dry_run, no_deps, guard):
+    """Upgrade just the owned boot blob. The journal accepts both sides of its atomic rename."""
+    source = overlay_source()
+    pending = record.get("overlay_update")
+    if not pending and record.get("overlay_source") == source:
+        return
+    previous = record["files"][DTBO.name]
+    if previous not in (LEGACY_DTBO_SHA, DUPLEX_DTBO_SHA):
+        raise ValueError(f"Unknown D1 overlay revision: {DTBO}. Preserved its contents.")
+    if pending and pending["source"] != source:
+        raise ValueError("An earlier D1 overlay update is incomplete. Retry with that package or roll back.")
+    dependencies(False, dry_run, no_deps, overlay_only=True)
+    if dry_run:
+        print("Would upgrade only the managed D1 audio device-tree overlay; a reboot is required.")
+        return True
+    with tempfile.TemporaryDirectory(prefix="zelux-d1-overlay-") as tmp:
+        candidate = Path(tmp) / DTBO.name
+        run("dtc", "-@", "-I", "dts", "-O", "dtb", "-o", candidate, DTS)
+        blob = candidate.read_bytes()
+    target = digest(blob)
+    if pending and pending["target"] != target:
+        raise ValueError("D1 overlay candidate differs from the interrupted update.")
+    if guard:
+        guard()
+    validate_files(record)
+    current_env = ENV.read_bytes()
+    if overlay_env(current_env, True) != current_env:
+        raise ValueError("D1 overlay is no longer enabled; boot files were left untouched.")
+    if digest(DTBO.read_bytes()) != target:
+        pending = {"target": target, "source": source, "boot_id": boot_id()}
+        record["overlay_update"] = pending
+        atomic_write(journal, json.dumps(record).encode(), 0o600)
+        atomic_write(DTBO, blob, stat.S_IMODE(DTBO.stat().st_mode))
+    if pending:
+        record["overlay_boot_id"] = pending["boot_id"]
+    record.pop("overlay_update", None)
+    record["overlay_source"] = source
+    record["files"][DTBO.name] = target
+    atomic_write(journal, json.dumps(record).encode(), 0o600)
+
+
+def duplex_pins_loaded():
+    tree = Path("/sys/firmware/devicetree/base")
+    try:
+        path = (tree / "__symbols__/i2s0_plat").read_bytes().rstrip(b"\0").decode()
+        node = tree / path.lstrip("/")
+        default = (node / "pinctrl-0").read_bytes()
+        return len(default) == 16 and default == (node / "pinctrl-1").read_bytes()
+    except FileNotFoundError:
+        return False
+
+
 def prepare(dry_run, no_deps, guard=None):
     before = ENV.read_bytes()
     after = overlay_env(before, True)
@@ -306,7 +377,15 @@ def prepare(dry_run, no_deps, guard=None):
         validate_files(record)
         if after != before:
             raise ValueError("Audio overlay was removed from armbianEnv.txt; use --rollback-audio before reinstalling.")
+        if update_overlay(record, journal, dry_run, no_deps, guard):
+            return True
+        if record.get("overlay_boot_id") == boot_id():
+            print("Updated D1 audio overlay is staged. Reboot the controller when ready.")
+            return True
         if CARD.is_dir():
+            if record.get("overlay_boot_id") and not duplex_pins_loaded():
+                raise ValueError("D1 card is registered, but the updated I2S pins were not loaded at boot. "
+                                 "Check the boot overlay and any later overlays.")
             if not dry_run and not (STATE / "mixer.done").exists():
                 if guard:
                     guard()

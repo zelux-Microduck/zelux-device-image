@@ -16,12 +16,17 @@ BASE = """/dts-v1/;
     twi1 { status = "disabled"; };
     twi0: twi0 { #address-cells = <1>; #size-cells = <0>; status = "disabled"; };
     pio: pio {
-        i2s0_pins_b: bclk { pins = "PB5"; };
-        i2s0_pins_c: lrck { pins = "PB6"; };
-        i2s0_pins_d: din  { pins = "PB8"; };
-        i2s0_pins_e: dout { pins = "PB7"; };
+        i2s0_pins_a: mclk { pins = "PB4"; function = "i2s0_mclk"; };
+        i2s0_pins_b: bclk { pins = "PB5"; function = "i2s0_bclk"; };
+        i2s0_pins_c: lrck { pins = "PB6"; function = "i2s0_lrck"; };
+        i2s0_pins_d: din  { pins = "PB8"; function = "i2s0_din0"; };
+        i2s0_pins_e: dout { pins = "PB7"; function = "i2s0_dout0"; };
     };
-    i2s0_plat: i2s0 { status = "disabled"; #sound-dai-cells = <0>; };
+    i2s0_plat: i2s0 {
+        status = "disabled"; #sound-dai-cells = <0>;
+        pinctrl-names = "default", "sleep";
+        pinctrl-0 = <&i2s0_pins_a>; pinctrl-1 = <&i2s0_pins_a>;
+    };
     i2s0_mach: ac101 { status = "okay"; };
 };
 """
@@ -50,12 +55,14 @@ class D1AudioOverlayTests(unittest.TestCase):
             for child, device in (("codec", codec), ("cpu", "/i2s0")):
                 self.assertEqual(prop("/sound-aic3104/soundcard-mach," + child, "sound-dai", "x"),
                                  prop(device, "phandle", "x"))
-            sleep = "/pio/zelux-d1-i2s0-sleep"
-            self.assertEqual(prop("/i2s0", "pinctrl-1", "x"), prop(sleep, "phandle", "x"))
-            self.assertEqual(prop(sleep, "pins").split(), ["PB5", "PB6", "PB7", "PB8"])
-            self.assertEqual(prop("/i2s0", "pinctrl-0", "x").split(), [
-                prop("/pio/" + pin, "phandle", "x") for pin in ("bclk", "lrck", "din", "dout")
-            ])
+            groups = ["/pio/" + pin for pin in ("bclk", "lrck", "din", "dout")]
+            expected = [prop(group, "phandle", "x") for group in groups]
+            self.assertEqual(prop("/i2s0", "pinctrl-names").split(), ["default", "sleep"])
+            for state in ("pinctrl-0", "pinctrl-1"):
+                self.assertEqual(prop("/i2s0", state, "x").split(), expected)
+            self.assertEqual([prop(group, "pins") for group in groups], ["PB5", "PB6", "PB8", "PB7"])
+            self.assertEqual([prop(group, "function") for group in groups],
+                             ["i2s0_bclk", "i2s0_lrck", "i2s0_din0", "i2s0_dout0"])
             for path in ("/twi0", "/i2s0", "/uart0", "/fan-pwm", "/hdmi"):
                 self.assertEqual(prop(path, "status"), "okay")
             for path in ("/ac101", "/twi1"):

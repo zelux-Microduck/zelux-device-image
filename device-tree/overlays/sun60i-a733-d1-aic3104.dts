@@ -26,18 +26,15 @@
     };
 };
 
-&pio {
-    d1_i2s0_sleep: zelux-d1-i2s0-sleep {
-        pins = "PB5", "PB6", "PB7", "PB8";
-        function = "io_disabled";
-        allwinner,drive = <1>;
-        bias-disable;
-    };
-};
-
 &i2s0_plat {
+    /*
+     * On this vendor kernel, closing playback can select the sleep pin state
+     * while capture is still running. Both directions share BCLK/LRCK.
+     * Keep the four D1 pads muxed for I2S even at idle and during suspend.
+     * The DAI still controls its clocks. Neither state claims MCLK on PB4.
+     */
     pinctrl-0 = <&i2s0_pins_b &i2s0_pins_c &i2s0_pins_d &i2s0_pins_e>;
-    pinctrl-1 = <&d1_i2s0_sleep>;
+    pinctrl-1 = <&i2s0_pins_b &i2s0_pins_c &i2s0_pins_d &i2s0_pins_e>;
     status = "okay";
 };
 

@@ -1,0 +1,19 @@
+[Unit]
+Description=ZELUX optional local Qwen chat
+ConditionPathExists=/var/lib/zelux/voice-pack/current/qwen.gguf
+
+[Service]
+User=zelux
+Group=zelux
+ExecStart=/var/lib/zelux/voice-pack/current/llama-server --model /var/lib/zelux/voice-pack/current/qwen.gguf --alias local --host 127.0.0.1 --port 18080 --ctx-size 2048 --threads 2
+Restart=on-failure
+RestartSec=5
+Nice=10
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target
