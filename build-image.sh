@@ -158,6 +158,7 @@ check_overlay() {
     [ -d "$OVERLAY_DIR" ] || die "没有 overlay 目录：$OVERLAY_DIR"
     [ -f "$OVERLAY_DIR/etc/zelux/zelux.toml" ] || die "overlay 缺 etc/zelux/zelux.toml"
     [ -f "$OVERLAY_DIR/usr/local/bin/zelux-firstboot" ] || die "overlay 缺 zelux-firstboot"
+    [ -f "$OVERLAY_DIR/usr/local/sbin/zelux-power-deps" ] || die "overlay 缺 zelux-power-deps"
     [ -f "$OVERLAY_DIR/usr/local/bin/fanctl" ] || die "overlay 缺 fanctl"
     [ -d "$SOFTWARE_DIR" ] || die "没有 software 目录：$SOFTWARE_DIR"
 

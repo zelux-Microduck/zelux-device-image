@@ -68,6 +68,7 @@ python3 "$SCRIPT_DIR/tools/policy_component.py" verify --source "$SRC/policies" 
 [ "$(id -u)" -eq 0 ] || die "要 root"
 [ -f "$BASE" ] || die "找不到基底镜像 $BASE"
 [ -f "$OVERLAY_DIR/etc/systemd/system/zelux-hat-audio.path" ] || die "缺少包含 HAT 部署服务的 overlay：$OVERLAY_DIR"
+[ -f "$OVERLAY_DIR/usr/local/sbin/zelux-power-deps" ] || die "缺少主控电源授权安装程序：$OVERLAY_DIR"
 [ -d "$SRC/software" ] || die "找不到 $SRC/software"
 [ -d "$WHEELS" ] || die "找不到离线轮子目录 $WHEELS（cp313 aarch64）"
 for t in sgdisk sfdisk e2fsck resize2fs xz dtc sha256sum; do

@@ -24,6 +24,14 @@ sudo bash install.sh
 会列出清单并单独确认后通过系统包管理器安装。需要系统仓库网络，**不称为完全离线包**。
 应用 Python wheels 和全部模型随包交付，安装时不访问 PyPI。
 基础系统依赖已经准备好时可使用 `--offline <安装包路径>`，该模式不联网补系统包。
+
+Studio 的主控重启和关机通过 logind 授权。安装器会为缺少授权服务的主控安装发行版提供的
+`polkitd` 或旧版 `policykit-1`。两种整盘镜像首启时会在后台补装。离线缺包时仍可登录
+Studio、配置网络和更新应用；主控联网后运行 `sudo /usr/local/sbin/zelux-power-deps install`
+即可补齐电源授权。
+制作无外网首启的镜像时，可将适配目标发行版及架构的该包和依赖放进
+`overlay/usr/share/zelux/power-debs/`。已部署主控也可由管理员将这些包放进
+`/usr/share/zelux/power-debs/`，再运行 `sudo /usr/local/sbin/zelux-power-deps offline`。
 Orange Pi 第一次使用 UART0，仍须按[板卡初始化](board-initialization.md)断开舵机电源准备并重启。
 
 包内含 robotd、robotctl、policy-preflight、ONNX Runtime 及许可，Agent、Studio、Drivers、

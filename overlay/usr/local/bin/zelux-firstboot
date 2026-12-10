@@ -652,6 +652,11 @@ else
 fi
 
 # ------------------------------------------------------------------ 9. 排队启动 zeluxd
+if [ "${ZELUX_FIRSTBOOT_SKIP_POWER_DEPS:-0}" != 1 ] && ! python3 /usr/local/sbin/zelux-power-deps check >/dev/null 2>&1; then
+    diag "Studio 主控重启和关机需要 polkitd，正在后台补装。如未成功，主控联网后可运行 sudo /usr/local/sbin/zelux-power-deps install"
+    systemd-run --collect --no-block --unit=zelux-power-deps /usr/bin/python3 /usr/local/sbin/zelux-power-deps install || \
+        warn "主控电源授权安装未启动，请查看首启日志"
+fi
 # 本单元 Before=zeluxd.service；只能提交非阻塞 job 然后退出。
 # 同步 restart 或在此等待 HTTP 会等待排在自己之后的单元，形成启动死锁。
 if [ "${ZELUX_FIRSTBOOT_START_AGENT:-1}" = "1" ]; then

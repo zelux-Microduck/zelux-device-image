@@ -1,0 +1,65 @@
+#!/usr/bin/python3
+"""Provision the PolicyKit authority used by logind for Studio power requests."""
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+
+DEB_DIR = Path("/usr/share/zelux/power-debs")
+AUTHORITY = "usr/share/dbus-1/system-services/org.freedesktop.PolicyKit1.service"
+DAEMONS = ("usr/lib/polkit-1/polkitd", "usr/libexec/polkitd", "usr/lib/policykit-1/polkitd")
+
+
+def installed(root=Path("/")):
+    daemons = (root / path for path in DAEMONS)
+    return (root / AUTHORITY).is_file() and any(d.is_file() and os.access(d, os.X_OK) for d in daemons)
+
+
+def provision(mode, deb_dir, runner=subprocess.run):
+    if installed():
+        return
+    if mode == "check":
+        raise ValueError("缺少主控电源授权服务，请安装发行版提供的 polkitd 或 policykit-1")
+    apt = ["apt-get", "-y", "--no-install-recommends", "--no-remove"]
+    local = sorted(deb_dir.glob("*.deb"))
+    if local:
+        # A repository can advertise the very same version as a local file. Give APT only
+        # dpkg status and these files, while still allowing its local archive acquisition.
+        with tempfile.TemporaryDirectory(prefix="zelux-power-lists-") as lists:
+            runner([*apt, "-o", "Dir::Etc::sourcelist=/dev/null", "-o", "Dir::Etc::sourceparts=-",
+                    "-o", f"Dir::State::lists={lists}", "-o", "Dir::Cache::pkgcache=",
+                    "-o", "Dir::Cache::srcpkgcache=", "install", *map(str, local)], check=True)
+    elif mode == "offline":
+        raise ValueError(f"缺少 polkitd，请预装或把发行版对应的 .deb 及依赖放入 {deb_dir}")
+    else:
+        runner(["apt-get", "-o", "Acquire::Retries=0", "-o", "Acquire::http::Timeout=10",
+                "-o", "Acquire::https::Timeout=10", "update"], check=True)
+        for package in ("polkitd", "policykit-1"):
+            policy = runner(["apt-cache", "policy", package], env={**os.environ, "LC_ALL": "C"},
+                            capture_output=True, text=True, check=True)
+            if any(line.strip().startswith("Candidate: ") and line.split(":", 1)[1].strip() != "(none)"
+                   for line in policy.stdout.splitlines()):
+                runner([*apt, "install", package], check=True)
+                break
+    if not installed():
+        raise ValueError("找不到可用的 polkitd 守护程序及 D-Bus 激活文件，请检查软件源、包或离线依赖")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("mode", choices=("check", "install", "offline"))
+    parser.add_argument("--deb-dir", type=Path, default=DEB_DIR)
+    args = parser.parse_args()
+    try:
+        provision(args.mode, args.deb_dir.resolve())
+    except (ValueError, OSError, subprocess.CalledProcessError) as exc:
+        print(f"zelux-power-deps: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

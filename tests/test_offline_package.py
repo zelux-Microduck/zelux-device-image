@@ -147,6 +147,9 @@ class OfflinePackageTests(unittest.TestCase):
             f"{package_name}/device-tree/overlays/rk3568-pwm13-m1.dts",
             f"{package_name}/overlay/usr/local/sbin/zelux-pwm-setupd",
             f"{package_name}/overlay/usr/local/sbin/zelux-robot-configd",
+            f"{package_name}/overlay/usr/local/sbin/zelux-power-deps",
+            f"{package_name}/overlay/etc/polkit-1/rules.d/49-zelux.rules",
+            f"{package_name}/overlay/etc/polkit-1/localauthority/50-local.d/49-zelux.pkla",
             f"{package_name}/overlay/etc/systemd/system/zelux-robot-configd.service",
             f"{package_name}/overlay/etc/systemd/system/zelux-pwm-setupd.service",
         }

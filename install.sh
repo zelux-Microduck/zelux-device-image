@@ -325,6 +325,17 @@ release_prerequisites() {
     apt-get install -y --no-install-recommends "${missing[@]}"
 }
 
+prepare_power_authority() {
+    local mode=install
+    if [ "$DRY_RUN" -eq 1 ] || [ "$DO_DEPS" -eq 0 ]; then
+        mode=check
+    elif [ "$OFFLINE" -eq 1 ]; then
+        mode=offline
+    fi
+    python3 "$SRC_OVERLAY/usr/local/sbin/zelux-power-deps" "$mode" || \
+        warn "Studio 主控重启和关机暂不可用；可在主控联网后运行 sudo /usr/local/sbin/zelux-power-deps install"
+}
+
 # ---------------------------------------------------------------- 前置检查
 check_preflight() {
     [ "$(id -u)" -eq 0 ] || die "要 root：sudo $PROG"
@@ -683,7 +694,7 @@ run_firstboot() {
     step "显式镜像初始化（口令 / hostname / 扩容 / WiFi 兜底）"
     touch /etc/zelux/image-firstboot.enabled
     if [ -x /usr/local/bin/zelux-firstboot ]; then
-        ZELUX_FIRSTBOOT_START_AGENT=0 /usr/local/bin/zelux-firstboot || die "首启初始化未完成，请检查日志与备份"
+        ZELUX_FIRSTBOOT_SKIP_POWER_DEPS=1 ZELUX_FIRSTBOOT_START_AGENT=0 /usr/local/bin/zelux-firstboot || die "首启初始化未完成，请检查日志与备份"
     fi
 }
 
@@ -820,6 +831,7 @@ main() {
 
     log "版本 $VERSION    源 $SRC_ROOT"
     if [ "$DRY_RUN" -eq 1 ]; then
+        prepare_power_authority
         step "DRY RUN：以下是会写入/覆盖的路径（没有真写）"
         ( cd "$SRC_OVERLAY" && find . -type f -print ) | sed 's#^\./##' | sed 's#^#/#' >&2
         printf '/etc/systemd/system/{zeluxd,zelux-fand,zelux-firstboot,zelux-update}.service\n' >&2
@@ -885,6 +897,7 @@ main() {
     ensure_user
     configure_network
 
+    prepare_power_authority
     if [ "$DO_DEPS" -eq 1 ]; then
         step "Python 依赖"
         if /usr/local/bin/zelux-deps --check >/dev/null 2>&1; then

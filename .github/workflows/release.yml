@@ -118,6 +118,13 @@ jobs:
               tar -xzf /artifacts/zelux-duck-*-arm64.tar.gz -C /package
               cd /package/zelux-duck-*
               python3 tools/full_release.py --verify-package .
+              # Keep the populated repository indexes (including the exact same versions).
+              mkdir -p /tmp/power-debs/partial
+              apt-get -o Dir::Cache::archives=/tmp/power-debs --download-only -y --no-install-recommends install polkitd
+              test -f "$(find /tmp/power-debs -maxdepth 1 -name "polkitd_*.deb" -print -quit)"
+              http_proxy=http://127.0.0.1:9 https_proxy=http://127.0.0.1:9 \
+                python3 overlay/usr/local/sbin/zelux-power-deps offline --deb-dir /tmp/power-debs
+              python3 overlay/usr/local/sbin/zelux-power-deps check
               python3 -m venv /tmp/runtime
               /tmp/runtime/bin/pip install --no-index --find-links overlay/opt/zelux/wheels -r software/requirements.txt
               PYTHONPATH=software /tmp/runtime/bin/python -c "import fastapi, uvicorn, cryptography, websockets; import zeluxd.app"
