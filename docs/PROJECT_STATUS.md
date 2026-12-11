@@ -1,6 +1,6 @@
 # ZELUX Studio / Device 项目阶段状态
 
-本轮最新交接：2026-11-23，见 [舵机合入候选交付](servo-merge-delivery-20261123.md)。当前版本以 components.lock.yaml 为准；本轮未发布/部署，硬件验收仍待完成。
+本轮交付为 [1.6.0-rc.1 / API 49 候选](release-notes-1.6.0-rc.1.md)。构建采用 `release/sources.lock.json` 的七个提交，实机结论按设备和安装包 SHA256 记录。下文的[舵机合入候选](servo-merge-delivery-20261123.md)为 2026-11-23 历史交接。
 
 以下保留 2026-11-12 的历史基线，旧版本表不代表当前部署版本。
 

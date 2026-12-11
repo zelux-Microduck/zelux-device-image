@@ -250,7 +250,7 @@ do_pack() {
     cp "$SCRIPT_DIR/tools/stage-d1-audio.py" "$stage/$name/tools/"
     "${ZELUX_PYTHON:-python3}" "$SCRIPT_DIR/tools/stage-d1-audio.py" --output "$stage/$name"
     mkdir -p "$stage/$name/docs"
-    for doc in full-release.md board-initialization.md orangepi-camera.md hat-layer-implementation.md release-notes-1.1.0.md DEPLOYMENT-GUIDE-1.1.0.md; do
+    for doc in full-release.md board-initialization.md orangepi-camera.md hat-layer-implementation.md "release-notes-$VERSION.md"; do
         cp "$SCRIPT_DIR/docs/$doc" "$stage/$name/docs/"
     done
     mkdir -p "$stage/$name/profiles"
@@ -401,6 +401,16 @@ path_allowed() {
         /etc/*|/usr/local/*|/usr/share/zelux/boards/*|/usr/share/zelux/hats/*|"$D1_AUDIO_ROOT"/*|"$OPT_ROOT"/*|/var/lib/zelux-fan/*|/opt/robot/daemon/current|/opt/robot/policies/current|/usr/lib/sysusers.d/zelux-robot.conf) return 0 ;;
         *) return 1 ;;
     esac
+}
+
+backup_motion_components() {
+    backup_file /opt/robot/daemon/current
+    backup_file /etc/systemd/system/robotd.service
+    backup_file /etc/systemd/system/robotd.service.d/20-zelux-runtime.conf
+    backup_file /usr/local/bin/robotctl
+    backup_file /etc/robot/robotd.toml
+    backup_file /opt/robot/policies/current
+    backup_file /usr/lib/sysusers.d/zelux-robot.conf
 }
 
 # Snapshot enablement separately from whether a unit is running. Field two can
@@ -635,6 +645,7 @@ install_files() {
             > "$rel_dir/software/web/index.html"
         warn "没有 software/web，放了占位页"
     fi
+    backup_file "$OPT_ROOT/VERSION"
     printf '%s\n' "$VERSION" > "$OPT_ROOT/VERSION"
 
     if [ "$DEV_MODE" -eq 1 ]; then
@@ -943,16 +954,10 @@ main() {
     : > "$MANIFEST"
     chmod 700 "$BACKUP_ROOT" "$BACKUP" 2>/dev/null || true
 
-    backup_file /opt/robot/daemon/current
-    backup_file /etc/systemd/system/robotd.service
-    backup_file /etc/systemd/system/robotd.service.d/20-zelux-runtime.conf
-    backup_file /usr/local/bin/robotctl
-    backup_file /etc/robot/robotd.toml
-    backup_file /opt/robot/policies/current
+    backup_motion_components
     backup_file /etc/zelux/board.json
     backup_file /etc/zelux/zelux.toml
     backup_file /etc/udev/rules.d/99-zelux.rules
-    backup_file /usr/lib/sysusers.d/zelux-robot.conf
     ROLLBACK_ARMED=1
     board_args
     migrate_audio_units
@@ -1014,4 +1019,6 @@ main() {
     summary
 }
 
-main "$@"
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+    main "$@"
+fi

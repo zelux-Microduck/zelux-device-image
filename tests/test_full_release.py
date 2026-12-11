@@ -133,6 +133,9 @@ class ReleaseTests(unittest.TestCase):
         manifest.write_text(json.dumps(data))
         self.lock.write_text(self.lock.read_text().replace(old_hash, robot.digest(manifest)))
         release.verify_full(self.components)
+        self.lock.write_text('image: 1.6.0-rc.1\n' + self.lock.read_text())
+        with self.assertRaisesRegex(ValueError, 'API49'):
+            release.verify_full(self.components)
 
     def test_fan_probe_is_required_from_image_1_4(self):
         original = self.lock.read_text()

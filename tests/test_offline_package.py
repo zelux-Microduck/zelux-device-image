@@ -133,7 +133,7 @@ class OfflinePackageTests(unittest.TestCase):
             f"{package_name}/docs/orangepi-camera.md",
             f"{package_name}/docs/full-release.md",
             f"{package_name}/docs/board-initialization.md",
-            f"{package_name}/docs/DEPLOYMENT-GUIDE-1.1.0.md",
+            f"{package_name}/docs/release-notes-{version}.md",
             f"{package_name}/device-tree/overlays/sun60i-a733-pwm0-pe3.dts",
             f"{package_name}/device-tree/overlays/sun60i-a733-pwm0-pb4.dts",
             f"{package_name}/overlay/etc/systemd/system/zelux-board-init-verify.service",

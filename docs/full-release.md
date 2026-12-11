@@ -1,6 +1,6 @@
 # 完整软件发行
 
-> 1.1.0 修订包使用 robotd 组件版本 `0.15.0+api46.20261204.r2`，修复早期附件的同版本模板冲突并补入配置修复脚本。请重新下载包和校验文件，不要复用早期 1.1.0 附件。详细步骤见 [部署指南](DEPLOYMENT-GUIDE-1.1.0.md)；不能绕过同版本内容冲突保护。
+当前 1.6.0-rc.1 用于普通脚 HD1910 / API 49 验收。[候选包安装、升级、验收与回滚](release-notes-1.6.0-rc.1.md)
 
 ## 普通用户
 
@@ -22,7 +22,7 @@ sudo bash install.sh
 
 首次安装若缺少 Python venv/pip、rsync、binutils、psmisc 或设备树编译工具，
 会列出清单并单独确认后通过系统包管理器安装。需要系统仓库网络，**不称为完全离线包**。
-应用 Python wheels 和全部模型随包交付，安装时不访问 PyPI。
+应用 Python wheels 和五个运动模型随包交付，安装时不访问 PyPI。离线语音模型与推理程序通过语音工具另行获取。
 基础系统依赖已经准备好时可使用 `--offline <安装包路径>`，该模式不联网补系统包。
 
 Studio 的主控重启和关机通过 logind 授权。安装器会为缺少授权服务的主控安装发行版提供的
@@ -93,7 +93,7 @@ Agent 独立 CI 的两个 companion checkout 也使用完整 SHA；升级 Driver
 
 1. 更新 `release/sources.lock.json`：所有组件使用完整 Git SHA，不用分支头或 latest。
 2. 核对 `release/requirements-runtime.lock`、模型来源和许可证，更新 `VERSION` 及 image lock。
-3. 手动运行 Full device installation package 工作流生成候选，或在 Linux ARM64 构建机执行
+3. 手动运行 Full device installation package 工作流生成候选。私下交付时在 `candidate_certificate` 输入接收方的 base64 DER X.509 公钥证书，作业将安装包和验证报告作为加密附件交付。接收方使用 `openssl cms -decrypt -binary -inform DER -in candidate.tar.cms -recip recipient.pem -inkey recipient.key -out candidate.tar` 解包，再核对安装包的 SHA256。也可在 Linux ARM64 构建机执行
    `python3 tools/full_release.py`。工作目录默认 `components/release-build`，已有目录会拒绝覆盖。
    本地维护者需提前安装 Rust 1.100.0、C 工具链/libudev/OpenSSL 开发包、Git、Python，
    以及 onnx==1.20.0、onnxruntime==1.23.2、numpy==2.3.5；工作流会准备这些构建依赖。

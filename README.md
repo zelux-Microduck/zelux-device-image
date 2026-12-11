@@ -2,6 +2,8 @@
 
 ## 普通用户安装
 
+当前验收版本为 **1.6.0-rc.1（robotd API 49）**。收到候选包后请按[本版安装、升级与回滚指南](docs/release-notes-1.6.0-rc.1.md)操作。公开发行附件见 [Releases](https://github.com/zelux-Microduck/zelux-device-image/releases)。
+
 用户应下载本仓库 **Release 的完整 ARM64 安装包**，不需要克隆其他组件仓库或手动编译。
 GitHub 自动生成的 Source code 压缩包不是安装包。完整发行包含预编译 robotd/robotctl、
 运行库、Studio、Agent、驱动、配套模型和 Python wheels；发布流程、目标系统及安装步骤见
@@ -15,7 +17,7 @@ GitHub 自动生成的 Source code 压缩包不是安装包。完整发行包含
 当前跨仓库完成状态、未完成内容和恢复开发入口见 [项目阶段状态](docs/PROJECT_STATUS.md)。
 
 ZELUX 设备镜像、增量安装、首启服务和烧写工具。本仓库不再拥有 Studio、Agent
-或驱动源代码；正式构建应按 `components.lock.yaml` 下载并校验各组件 Release。
+或驱动源代码。完整包从 `release/sources.lock.json` 锁定的源码构建，随包生成实际组件清单和哈希。
 
 公共运行时支持通过板卡档案选择接线和板级能力：`radxa-zero3w` 保留现有支持，
 `generic-linux` 提供显式接线入口，`orangepi-zero3w` 提供显式选择的 UART0 接入档案，

@@ -1,15 +1,15 @@
 {
   "schema": "zelux.release-sources/v1",
   "target": "debian13-arm64",
-  "robotd_version": "0.15.0+api48.20261210.6d2b53826cf8",
+  "robotd_version": "0.15.0+api49.192d86d0a299",
   "sources": {
-    "protocol": "5dfe561cd1cd4706326009d62e8eeda4825a1de9",
-    "studio": "cd3dc625934b96dd554c98a658c122b989aab7d2",
-    "device-agent": "7dc82d266e0039ab70bbaf9a0945051394c992be",
-    "device-drivers": "1fe893cbb6560369253dc9c3dd4e8e8db9433143",
-    "fan": "bc08f5a57a9746771dea229999da2a322d43910c",
-    "robotd": "d046afde416f27e36cf27d46710c166fd46bc16d",
-    "policies": "66c1a0a7eaa9513ddb82c1f1cb1b5c6b1ba3c683"
+    "protocol": "a9c6b06d9d2cb919005078e4f2ddee590ae79c6a",
+    "studio": "45baf32c9a445f4efc7e51673c3f96fec88fdb9a",
+    "device-agent": "c880eae38af2e2aeb49e492b3f65bf4b0f4982e1",
+    "device-drivers": "b6b9dfcd05e1ebaeabf803d9493e6c2574cb2778",
+    "fan": "cab4c5b5f3d72fb70d266714fe6cc521e6ef8026",
+    "robotd": "192d86d0a29958b31b6fdf43fbc2067ba155ab4e",
+    "policies": "dc8b796841d2e8ce3095102bb196a230cdef3d34"
   },
   "onnxruntime": {
     "version": "1.23.2",

@@ -198,6 +198,8 @@ def verify_full(components):
     image = re.search(r'^image:[ \t]*(\d+)\.(\d+)\.', lock.read_text('utf-8'), re.MULTILINE)
     # Historical packages can still be verified and rolled back with this tool.
     required_api = 46 if image and tuple(map(int, image.groups())) < (1, 3) else 47
+    if image and tuple(map(int, image.groups())) >= (1, 6):
+        required_api = 49
     motion_client = components / 'software/zeluxd/robotd_motion.py'
     if motion_client.is_file():
         # New agents declare the same minimum they negotiate before claiming the driver.
