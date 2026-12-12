@@ -35,6 +35,7 @@ class BoardProfileTests(unittest.TestCase):
         self.assertEqual(data["status"], "manual")
         self.assertEqual(data["settings"]["servo_port"], "/dev/ttyS0")
         self.assertEqual(data["pwm_setup"], board.ORANGE_PWM)
+        self.assertEqual(board.runtime_env(data)["ZELUX_PIPER_CPUS"], "0,1")
         self.assertEqual(list(self.root.iterdir()), [])
 
     def test_manual_requires_wiring_and_does_not_guess_radxa(self):
@@ -48,6 +49,7 @@ class BoardProfileTests(unittest.TestCase):
         self.assertFalse(data["legacy_wifi_recovery"])
         self.assertEqual(board.runtime_env(data)["ZELUX_I2C_BUS"], "-1")
         self.assertEqual(board.runtime_env(data)["ZELUX_PWM_SETUP_PROFILE"], "")
+        self.assertNotIn("ZELUX_PIPER_CPUS", board.runtime_env(data))
 
     def test_radxa_detection_and_identity_rejection(self):
         tree = self.root / "proc/device-tree"

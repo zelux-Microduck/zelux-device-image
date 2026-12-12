@@ -252,7 +252,7 @@ def apply(data, root, agent_template, robot_template):
 
 def runtime_env(data):
     validate(data)
-    return {
+    env = {
         "ZELUX_MODE": "linux",
         "ZELUX_BOARD_ID": data["id"],
         "ZELUX_BOARD_NAME": data["name"],
@@ -260,6 +260,10 @@ def runtime_env(data):
         "ZELUX_SERVO_PORT": data["settings"]["servo_port"],
         "ZELUX_I2C_BUS": str(data["settings"]["i2c_bus"] if data["settings"]["i2c_bus"] is not None else -1),
     }
+    # Runtime policy also applies to board selections saved by older images.
+    if data["id"] == "orangepi-zero3w":
+        env["ZELUX_PIPER_CPUS"] = "0,1"
+    return env
 
 
 def wifi_recovery_allowed(root=Path("/")):
